@@ -163,6 +163,9 @@ fun TermHomeApp(
     val pendingAiImage by viewModel.pendingAiImage.collectAsStateWithLifecycle()
     val pendingAiFile by viewModel.pendingAiFile.collectAsStateWithLifecycle()
     val isImageGenMode by viewModel.isImageGenMode.collectAsStateWithLifecycle()
+    val stackSnapshot by viewModel.stackSnapshot.collectAsStateWithLifecycle()
+    val stackStatusMessage by viewModel.stackStatusMessage.collectAsStateWithLifecycle()
+    val watchSyncStatus by viewModel.watchSyncStatus.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         viewModel.trySilentAutoSignIn(context)
@@ -415,7 +418,18 @@ fun TermHomeApp(
                                 isAppDrawerOpen = !isAppDrawerOpen
                             },
                             onOpenThemeSheet = { showThemeSheet = true },
-                            onOpenContextSettings = { showContextSettings = true }
+                            onOpenContextSettings = { showContextSettings = true },
+                            stackBadgeText = if (aiConfig.stackConfig.isConfigured()) {
+                                val a = stackSnapshot.activeAgentCount
+                                val ask = stackSnapshot.pendingApprovals
+                                if (ask > 0) "STK!$ask" else if (stackSnapshot.isReachable) "STK:${a}A" else "STK:OFF"
+                            } else null,
+                            stackOnline = stackSnapshot.isReachable,
+                            onTapStackBadge = {
+                                isAppDrawerOpen = false
+                                viewModel.selectAiWorkspace(com.example.ai.AiSuiteWorkspace.STACK)
+                                scope.launch { pagerState.animateScrollToPage(2) }
+                            }
                         )
                     }
 
@@ -563,7 +577,14 @@ fun TermHomeApp(
                                         onApproveAgentAction = viewModel::approveAgentAction,
                                         onRejectAgentAction = viewModel::rejectAgentAction,
                                         onClearChat = viewModel::clearAiChat,
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier.weight(1f),
+                                        stackSnapshot = stackSnapshot,
+                                        watchSyncStatus = watchSyncStatus,
+                                        onProbeStack = { viewModel.probeAiStack(syncWatch = true) },
+                                        onSyncWatchNow = viewModel::syncWatchFaceNow,
+                                        onSendWatchPing = viewModel::sendWatchTestNotification,
+                                        onOpenCockpit = viewModel::openStoneSageCockpit,
+                                        onRespondApproval = viewModel::respondToApproval
                                     )
                                 } else {
                                     FileExplorerPane(
@@ -883,7 +904,14 @@ fun TermHomeApp(
                 onSelectAntigravitySafMount = viewModel::selectAntigravitySafMount,
                 onClearNotebookSources = viewModel::clearNotebookSources,
                 onClearAiChat = viewModel::clearAiChat,
-                onDismiss = { showContextSettings = false }
+                onDismiss = { showContextSettings = false },
+                stackSnapshot = stackSnapshot,
+                stackStatusMessage = stackStatusMessage,
+                watchSyncStatus = watchSyncStatus,
+                onProbeStack = { viewModel.probeAiStack(syncWatch = true) },
+                onSyncWatchNow = viewModel::syncWatchFaceNow,
+                onSendWatchPing = viewModel::sendWatchTestNotification,
+                onOpenCockpit = viewModel::openStoneSageCockpit
             )
         }
 

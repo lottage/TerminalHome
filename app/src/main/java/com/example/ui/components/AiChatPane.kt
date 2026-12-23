@@ -87,6 +87,8 @@ import com.example.ai.NotebookStudioArtifact
 import com.example.ai.PodcastLine
 import com.example.ai.VoicePlaybackState
 import com.example.domain.FsEntry
+import com.example.ai.AiStackSnapshot
+import com.example.ai.StackTargetMode
 import com.example.ui.theme.LocalTerminalPalette
 import com.example.viewmodel.GoogleAccountState
 
@@ -130,7 +132,14 @@ fun AiChatPane(
     onApproveAgentAction: (String, AgentProposedAction) -> Unit,
     onRejectAgentAction: (String, AgentProposedAction) -> Unit,
     onClearChat: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    stackSnapshot: AiStackSnapshot = AiStackSnapshot(),
+    watchSyncStatus: String? = null,
+    onProbeStack: () -> Unit = {},
+    onSyncWatchNow: () -> Unit = {},
+    onSendWatchPing: () -> Unit = {},
+    onOpenCockpit: () -> Unit = {},
+    onRespondApproval: (String, Boolean) -> Unit = { _, _ -> }
 ) {
     val palette = LocalTerminalPalette.current
     val cs = MaterialTheme.colorScheme
@@ -139,6 +148,7 @@ fun AiChatPane(
 
     var promptDraft by remember { mutableStateOf("") }
     var showAddSourceDialog by remember { mutableStateOf(false) }
+    var showWatchHudInChat by remember { mutableStateOf(true) }
 
     val workspaceConversation = remember(messages, aiConfig.activeWorkspace) {
         messages.filter { it.role != ChatRole.SYSTEM && it.workspace == aiConfig.activeWorkspace }
@@ -183,7 +193,7 @@ fun AiChatPane(
                     modifier = Modifier.weight(1f)
                 )
                 SuiteModeTab(
-                    label = "Notebook",
+                    label = "NB-LM",
                     icon = Icons.Filled.MenuBook,
                     selected = aiConfig.activeWorkspace == AiSuiteWorkspace.NOTEBOOK_LM,
                     testTag = "ai_suite_notebooklm",
@@ -196,6 +206,14 @@ fun AiChatPane(
                     selected = aiConfig.activeWorkspace == AiSuiteWorkspace.ANTIGRAVITY,
                     testTag = "ai_suite_antigravity",
                     onClick = { onSelectWorkspace(AiSuiteWorkspace.ANTIGRAVITY) },
+                    modifier = Modifier.weight(1f)
+                )
+                SuiteModeTab(
+                    label = "Stack",
+                    icon = Icons.Filled.AutoAwesome,
+                    selected = aiConfig.activeWorkspace == AiSuiteWorkspace.STACK,
+                    testTag = "ai_suite_stack",
+                    onClick = { onSelectWorkspace(AiSuiteWorkspace.STACK) },
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -624,6 +642,74 @@ fun AiChatPane(
                     }
                 }
             }
+
+            AiSuiteWorkspace.STACK -> {
+                val sc = aiConfig.stackConfig
+                val isStoneSage = sc.targetMode == StackTargetMode.STONESAGE_AGENT
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(palette.surface.copy(alpha = 0.55f))
+                ) {
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        item(key = "stk_target") {
+                            CompactSuitePill(
+                                label = if (isStoneSage) "StoneSage: ${sc.stoneSageAgentId.ifBlank { "computer" }}" else "Lodestone: ${sc.lodestoneRole.ifBlank { "coordinator" }}",
+                                selected = true,
+                                accentWarning = !sc.isConfigured(),
+                                onClick = {
+                                    val next = if (isStoneSage) StackTargetMode.LODESTONE_GATEWAY else StackTargetMode.STONESAGE_AGENT
+                                    onUpdateAiConfig(aiConfig.copy(stackConfig = sc.copy(targetMode = next)))
+                                }
+                            )
+                        }
+                        item(key = "stk_watch_toggle") {
+                            CompactSuitePill(
+                                label = if (showWatchHudInChat) "Watch HUD: ON" else "Watch HUD",
+                                selected = showWatchHudInChat,
+                                onClick = { showWatchHudInChat = !showWatchHudInChat }
+                            )
+                        }
+                        item(key = "stk_probe") {
+                            CompactSuitePill(
+                                label = if (stackSnapshot.isReachable) "Stack OK (${stackSnapshot.activeAgentCount}A)" else "Probe Stack",
+                                selected = stackSnapshot.isReachable,
+                                onClick = onProbeStack
+                            )
+                        }
+                        item(key = "stk_cockpit") {
+                            CompactSuitePill(
+                                label = "Cockpit",
+                                selected = false,
+                                onClick = onOpenCockpit
+                            )
+                        }
+                        item(key = "stk_cfg") {
+                            CompactSuitePill(
+                                label = "Tailscale Cfg",
+                                selected = false,
+                                onClick = onOpenAiSettings
+                            )
+                        }
+                    }
+                    if (showWatchHudInChat) {
+                        Box(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                            WatchFaceHudCard(
+                                snapshot = stackSnapshot,
+                                watchSyncStatus = watchSyncStatus,
+                                onSyncWatchNow = onSyncWatchNow,
+                                onSendTestAlert = onSendWatchPing
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         HorizontalDivider(color = palette.border.copy(alpha = 0.7f), thickness = 0.75.dp)
@@ -662,7 +748,8 @@ fun AiChatPane(
                         onSaveGeneratedImage = onSaveGeneratedImage,
                         onSaveArtifactToWorkspace = onSaveArtifactToWorkspace,
                         onApproveAgentAction = onApproveAgentAction,
-                        onRejectAgentAction = onRejectAgentAction
+                        onRejectAgentAction = onRejectAgentAction,
+                        onRespondApproval = onRespondApproval
                     )
                 }
 
@@ -992,6 +1079,18 @@ private fun AiWorkspaceWelcomeHero(
                 "Draft an implementation checklist artifact for my project" to "Plan",
                 "Review my code structure and propose a clean refactor" to "Refactor",
                 "Create or update README.md with setup instructions" to "Docs"
+            )
+        )
+        AiSuiteWorkspace.STACK -> Quintuple(
+            Icons.Filled.AutoAwesome,
+            cs.secondary,
+            "AI Stack + Watch HUD",
+            "Talk directly to StoneSage Computer (Hearth smart home + approval loop), Lodestone Gateway roles, Grove residents, and sync real-time alerts to your Garmin watch over Tailscale.",
+            listOf(
+                "Who is home right now and are all doors locked?" to "Hearth",
+                "Summarize the latest Grove resident board posts" to "Grove",
+                "Check house status and active Home Assistant scenes" to "Status",
+                "Give me a quick system brief from the coordinator" to "Lodestone"
             )
         )
     }

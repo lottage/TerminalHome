@@ -13,6 +13,8 @@ import com.example.ai.AgentProposedAction
 import com.example.ai.AiBackendMode
 import com.example.ai.AiConfig
 import com.example.ai.AiRepository
+import com.example.ai.AiStackConfig
+import com.example.ai.AiStackSnapshot
 import com.example.ai.AiStreamState
 import com.example.ai.AiSuiteWorkspace
 import com.example.ai.AiVoiceEngine
@@ -31,6 +33,7 @@ import com.example.ai.NotebookSource
 import com.example.ai.NotebookSourceKind
 import com.example.ai.NotebookStudioArtifact
 import com.example.ai.PodcastLine
+import com.example.ai.StackTargetMode
 import com.example.ai.VoicePlaybackState
 import com.example.data.db.AppFolderEntity
 import com.example.data.db.CommandAliasEntity
@@ -48,6 +51,7 @@ import com.example.data.prefs.TerminalFontSize
 import com.example.data.prefs.UiLayoutConfig
 import com.example.data.prefs.WallpaperMode
 import com.example.data.repo.LauncherRepository
+import com.example.domain.AiStackClient
 import com.example.domain.AppCategory
 import com.example.domain.AppPackageService
 import com.example.domain.CliCommandRegistry
@@ -70,6 +74,7 @@ import com.example.domain.SystemTelemetryService
 import com.example.domain.TerminalLine
 import com.example.domain.TerminalLineKind
 import com.example.domain.TerminalRowAction
+import com.example.domain.WatchBridgeClient
 import android.content.Context
 import com.example.auth.GoogleAuthManager
 import com.example.data.remote.UserAiProfile
@@ -146,6 +151,19 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val githubClient = GitHubWorkspaceClient()
     private val webDavClient = WebDavDriveClient()
     private val huggingFaceService = HuggingFaceHubService(application)
+    private val aiStackClient = AiStackClient()
+    private val watchBridgeClient = WatchBridgeClient(application)
+
+    private val _stackSnapshot = MutableStateFlow(AiStackSnapshot())
+    val stackSnapshot: StateFlow<AiStackSnapshot> = _stackSnapshot.asStateFlow()
+
+    private val _stackStatusMessage = MutableStateFlow<String?>(null)
+    val stackStatusMessage: StateFlow<String?> = _stackStatusMessage.asStateFlow()
+
+    private val _watchSyncStatus = MutableStateFlow<String?>(null)
+    val watchSyncStatus: StateFlow<String?> = _watchSyncStatus.asStateFlow()
+
+    private var stackPollJob: Job? = null
 
     private val _googleAccount = MutableStateFlow(GoogleAccountState())
     val googleAccount: StateFlow<GoogleAccountState> = _googleAccount.asStateFlow()
@@ -458,6 +476,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             appendBootBanner()
         }
         startTelemetryTicker()
+        startStackWatchPoller()
     }
 
     private fun onFirebaseAuthUserChanged(user: FirebaseUser?) {
@@ -2072,6 +2091,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         _chatMessages.value = priorHistory + userMsg
 
         val backendBadge = when {
+            activeWs == AiSuiteWorkspace.STACK -> {
+                val sc = effectiveCfg.stackConfig
+                if (sc.targetMode == StackTargetMode.STONESAGE_AGENT) {
+                    "STONESAGE:${sc.stoneSageAgentId.ifBlank { "computer" }}"
+                } else {
+                    "LODESTONE:${sc.lodestoneRole.ifBlank { "coordinator" }}"
+                }
+            }
             effectiveCfg.mode == AiBackendMode.LOCAL_API -> "LOCAL:${effectiveCfg.localModel}"
             activeWs == AiSuiteWorkspace.GEMINI && _isImageGenMode.value -> effectiveCfg.imageGenModel.label.uppercase()
             activeWs == AiSuiteWorkspace.NOTEBOOK_LM -> "NB-LM"
@@ -2081,6 +2108,64 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
         if (mirrorToTerminal) {
             appendLine("querying $backendBadge...", TerminalLineKind.INFO, "AI")
+        }
+
+        // Branch 0: Self-Hosted AI Stack (StoneSage Agent / Lodestone Gateway over Tailscale)
+        if (activeWs == AiSuiteWorkspace.STACK) {
+            val sc = effectiveCfg.stackConfig
+            _aiStreamState.value = AiStreamState.Loading("streaming from $backendBadge...")
+            viewModelScope.launch {
+                try {
+                    val ragResult = retrieveSharedRagForPrompt(clean, effectiveCfg)
+                    val reply = aiStackClient.streamStackChat(
+                        config = sc,
+                        history = priorHistory.filter { it.workspace == AiSuiteWorkspace.STACK },
+                        userPrompt = clean,
+                        sharedRagContext = ragResult.formattedContext,
+                        onChunk = { partial -> _aiStreamState.value = AiStreamState.Streaming(partial) }
+                    )
+                    val isApproval = sc.targetMode == StackTargetMode.STONESAGE_AGENT &&
+                        AiStackClient.detectApprovalPrompt(reply)
+                    val assistantId = UUID.randomUUID().toString()
+                    _chatMessages.value = _chatMessages.value + ChatMessage(
+                        id = assistantId,
+                        role = ChatRole.ASSISTANT,
+                        content = reply,
+                        backendTag = backendBadge,
+                        workspace = AiSuiteWorkspace.STACK,
+                        ragCitations = ragResult.citedTitles,
+                        needsApproval = isApproval
+                    )
+                    _aiStreamState.value = AiStreamState.Idle
+                    if (isApproval) {
+                        watchBridgeClient.ask(
+                            config = sc,
+                            text = reply.take(120),
+                            project = sc.stoneSageAgentId.ifBlank { "computer" }
+                        )
+                    } else if (sc.watchMirrorNotifications || sc.watchBridgeUrl.isNotBlank()) {
+                        watchBridgeClient.notify(
+                            config = sc,
+                            text = reply.take(110),
+                            kind = "done",
+                            project = if (sc.targetMode == StackTargetMode.STONESAGE_AGENT) "computer" else "lodestone"
+                        )
+                    }
+                    if (effectiveCfg.autoSpeakReplies) {
+                        aiVoiceEngine.speakText(assistantId, reply, effectiveCfg.ttsSpeechRate)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "AI Stack turn failed", e)
+                    val msg = e.localizedMessage ?: "AI Stack request failed."
+                    _aiStreamState.value = AiStreamState.Error(msg)
+                    if (sc.watchMirrorNotifications || sc.watchBridgeUrl.isNotBlank()) {
+                        watchBridgeClient.notify(sc, msg.take(100), kind = "err", project = "stack")
+                    }
+                }
+            }
+            return
         }
 
         // Branch 1: Nano Banana Image Generation / Editing
@@ -2370,6 +2455,12 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 else openUrl(arg)
             }
             "ai", "ask", "gemini" -> handleAiCommand(arg)
+            "computer", "c" -> handleComputerCommand(arg)
+            "stack" -> handleStackCommand(arg)
+            "home" -> handleHomeCommand(arg)
+            "grove" -> handleGroveCommand(arg)
+            "watch" -> handleWatchCommand(arg)
+            "cockpit" -> openStoneSageCockpit()
             "theme", "colors" -> handleThemeCommand(arg)
             "calc", "expr" -> handleCalcCommand(arg)
             "uuid" -> appendLine(UUID.randomUUID().toString(), TerminalLineKind.SUCCESS, "UUID")
@@ -2926,6 +3017,260 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             badge = "WEB",
             action = TerminalRowAction.RunCommand("${defaultSearchEngine.value} $raw")
         )
+    }
+
+    // --- AI Stack (Lodestone / StoneSage / Hearth / Grove) & Garmin WatchBridge ---
+
+    private fun startStackWatchPoller() {
+        stackPollJob?.cancel()
+        stackPollJob = viewModelScope.launch {
+            delay(2500L)
+            while (isActive) {
+                val sc = aiConfig.value.stackConfig
+                if (sc.isConfigured() && sc.watchPollEnabled) {
+                    aiStackClient.probeStack(sc).onSuccess { snap ->
+                        _stackSnapshot.value = snap
+                        _stackStatusMessage.value = snap.summary
+                        watchBridgeClient.syncWatchFace(sc, snap).onSuccess { msg ->
+                            _watchSyncStatus.value = msg
+                        }
+                    }
+                }
+                delay(30_000L)
+            }
+        }
+    }
+
+    fun probeAiStack(syncWatch: Boolean = true) {
+        val sc = aiConfig.value.stackConfig
+        if (!sc.isConfigured()) {
+            _stackStatusMessage.value = "Set your Tailscale IP / host first."
+            return
+        }
+        _stackStatusMessage.value = "Probing ${sc.normalizedHostBase()}..."
+        viewModelScope.launch {
+            aiStackClient.probeStack(sc)
+                .onSuccess { snap ->
+                    _stackSnapshot.value = snap
+                    _stackStatusMessage.value = "OK: ${snap.summary}"
+                    if (syncWatch) {
+                        watchBridgeClient.syncWatchFace(sc, snap)
+                            .onSuccess { _watchSyncStatus.value = it }
+                            .onFailure { _watchSyncStatus.value = it.localizedMessage }
+                    }
+                }
+                .onFailure { err ->
+                    _stackStatusMessage.value = "Probe failed: ${err.localizedMessage ?: "unreachable"}"
+                }
+        }
+    }
+
+    fun syncWatchFaceNow() {
+        val sc = aiConfig.value.stackConfig
+        viewModelScope.launch {
+            if (sc.isConfigured()) {
+                aiStackClient.probeStack(sc).onSuccess { _stackSnapshot.value = it }
+            }
+            watchBridgeClient.syncWatchFace(sc, _stackSnapshot.value)
+                .onSuccess { msg ->
+                    _watchSyncStatus.value = msg
+                    _events.tryEmit(LauncherEvent.ShowToast(msg))
+                }
+                .onFailure { err ->
+                    _watchSyncStatus.value = err.localizedMessage ?: "Watch sync failed"
+                }
+        }
+    }
+
+    fun sendWatchTestNotification() {
+        val sc = aiConfig.value.stackConfig
+        val snap = _stackSnapshot.value
+        val summary = watchBridgeClient.formatCondensedWristLine(snap)
+        viewModelScope.launch {
+            watchBridgeClient.notify(sc, "Ping $summary", kind = "info", project = "termhome")
+                .onSuccess { msg ->
+                    _watchSyncStatus.value = msg
+                    _events.tryEmit(LauncherEvent.ShowToast(msg))
+                }
+                .onFailure { err ->
+                    _watchSyncStatus.value = err.localizedMessage ?: "Watch ping failed"
+                }
+        }
+    }
+
+    fun respondToApproval(messageId: String, approved: Boolean) {
+        _chatMessages.value = _chatMessages.value.map { msg ->
+            if (msg.id == messageId) msg.copy(needsApproval = false) else msg
+        }
+        val sc = aiConfig.value.stackConfig
+        viewModelScope.launch {
+            watchBridgeClient.resolve(sc, messageId)
+        }
+        updateAiConfig(aiConfig.value.copy(activeWorkspace = AiSuiteWorkspace.STACK))
+        sendAiPrompt(if (approved) "yes" else "no")
+    }
+
+    fun openStoneSageCockpit() {
+        val sc = aiConfig.value.stackConfig
+        val url = sc.stoneSageBaseUrl()
+        if (url.isBlank()) {
+            appendLine("AI Stack host not configured. Open Settings -> STACK and enter your Tailscale IP.", TerminalLineKind.WARNING, "STACK")
+            return
+        }
+        appendLine("Opening StoneSage Cockpit -> $url", TerminalLineKind.ACCENT, "COCKPIT")
+        openUrl(url)
+    }
+
+    private fun handleComputerCommand(arg: String) {
+        if (arg.isBlank()) {
+            appendLine("usage: computer <prompt>  (or: c <prompt>)", TerminalLineKind.WARNING, "HEARTH")
+            return
+        }
+        val sc = aiConfig.value.stackConfig
+        if (!sc.isConfigured()) {
+            appendLine("AI Stack host not set. Configure your Tailscale IP in Settings -> STACK.", TerminalLineKind.WARNING, "STACK")
+            return
+        }
+        appendLine("asking ${sc.stoneSageAgentId.ifBlank { "computer" }}...", TerminalLineKind.INFO, "HEARTH")
+        viewModelScope.launch {
+            try {
+                val reply = aiStackClient.streamStackChat(
+                    config = sc,
+                    history = _chatMessages.value.filter { it.workspace == AiSuiteWorkspace.STACK },
+                    userPrompt = arg,
+                    forceTargetMode = StackTargetMode.STONESAGE_AGENT,
+                    onChunk = {}
+                )
+                val isApproval = AiStackClient.detectApprovalPrompt(reply)
+                appendLine(reply, if (isApproval) TerminalLineKind.WARNING else TerminalLineKind.SUCCESS, "COMPUTER")
+                if (isApproval) {
+                    appendLine("Tap to approve: c yes", TerminalLineKind.ACCENT, "APPROVE", TerminalRowAction.RunCommand("c yes"))
+                    watchBridgeClient.ask(sc, reply.take(120), project = "computer")
+                } else if (sc.watchMirrorNotifications || sc.watchBridgeUrl.isNotBlank()) {
+                    watchBridgeClient.notify(sc, reply.take(110), kind = "done", project = "computer")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                appendLine("computer error: ${e.localizedMessage ?: "unreachable"}", TerminalLineKind.ERROR, "HEARTH")
+            }
+        }
+    }
+
+    private fun handleStackCommand(arg: String) {
+        val sc = aiConfig.value.stackConfig
+        if (!sc.isConfigured()) {
+            appendLine("AI Stack host not set. Open Settings -> STACK and enter your Tailscale IP.", TerminalLineKind.WARNING, "STACK")
+            return
+        }
+        val sub = arg.trim().lowercase().ifBlank { "health" }
+        viewModelScope.launch {
+            when (sub) {
+                "health", "status" -> {
+                    appendLine("probing ${sc.normalizedHostBase()} (Lodestone :${sc.lodestonePort}, StoneSage :${sc.stoneSagePort})...", TerminalLineKind.INFO, "STACK")
+                    aiStackClient.probeStack(sc)
+                        .onSuccess { snap ->
+                            _stackSnapshot.value = snap
+                            _stackStatusMessage.value = snap.summary
+                            appendLine(snap.summary, TerminalLineKind.SUCCESS, "STACK")
+                            appendLine(watchBridgeClient.formatCondensedWristLine(snap), TerminalLineKind.ACCENT, "WATCH")
+                            if (snap.discoveredLodestoneModels.isNotEmpty()) {
+                                appendLine("Lodestone models: ${snap.discoveredLodestoneModels.joinToString(", ")}", TerminalLineKind.OUTPUT, "GW")
+                            }
+                            if (snap.discoveredStoneSageAgents.isNotEmpty()) {
+                                appendLine("StoneSage agents: ${snap.discoveredStoneSageAgents.joinToString(", ")}", TerminalLineKind.OUTPUT, "AGENT")
+                            }
+                        }
+                        .onFailure { appendLine("stack probe failed: ${it.localizedMessage}", TerminalLineKind.ERROR, "STACK") }
+                }
+                "models" -> {
+                    aiStackClient.fetchRawEndpoint(sc, useLodestone = true, path = "/v1/models")
+                        .onSuccess { appendLine(it.take(900), TerminalLineKind.OUTPUT, "MODELS") }
+                        .onFailure { appendLine(it.localizedMessage ?: "models failed", TerminalLineKind.ERROR, "STACK") }
+                }
+                "boost" -> {
+                    aiStackClient.fetchRawEndpoint(sc, useLodestone = false, path = "/api/boost/status")
+                        .onSuccess { appendLine(it.take(900), TerminalLineKind.OUTPUT, "BOOST") }
+                        .onFailure { appendLine(it.localizedMessage ?: "boost failed", TerminalLineKind.ERROR, "STACK") }
+                }
+                "lease" -> {
+                    aiStackClient.fetchRawEndpoint(sc, useLodestone = false, path = "/api/engines/lease")
+                        .onSuccess { appendLine(it.take(900), TerminalLineKind.OUTPUT, "LEASE") }
+                        .onFailure { appendLine(it.localizedMessage ?: "lease failed", TerminalLineKind.ERROR, "STACK") }
+                }
+                "souls" -> {
+                    aiStackClient.fetchRawEndpoint(sc, useLodestone = false, path = "/api/souls")
+                        .onSuccess { appendLine(it.take(900), TerminalLineKind.OUTPUT, "SOULS") }
+                        .onFailure { appendLine(it.localizedMessage ?: "souls failed", TerminalLineKind.ERROR, "STACK") }
+                }
+                else -> appendLine("usage: stack [health|models|boost|lease|souls]", TerminalLineKind.WARNING, "STACK")
+            }
+        }
+    }
+
+    private fun handleHomeCommand(arg: String) {
+        val sc = aiConfig.value.stackConfig
+        if (!sc.isConfigured()) {
+            appendLine("AI Stack host not set. Configure Tailscale IP in Settings -> STACK.", TerminalLineKind.WARNING, "HOME")
+            return
+        }
+        viewModelScope.launch {
+            val ha = aiStackClient.fetchRawEndpoint(sc, useLodestone = false, path = "/api/ha-presence/status")
+            val fr = aiStackClient.fetchRawEndpoint(sc, useLodestone = false, path = "/api/frigate/presence")
+            ha.onSuccess { appendLine("HA: ${it.take(500)}", TerminalLineKind.ACCENT, "HOME") }
+                .onFailure { appendLine("HA: ${it.localizedMessage}", TerminalLineKind.WARNING, "HOME") }
+            fr.onSuccess { appendLine("Frigate: ${it.take(500)}", TerminalLineKind.OUTPUT, "CAM") }
+                .onFailure { appendLine("Frigate: ${it.localizedMessage}", TerminalLineKind.WARNING, "CAM") }
+        }
+    }
+
+    private fun handleGroveCommand(arg: String) {
+        val sc = aiConfig.value.stackConfig
+        if (!sc.isConfigured()) {
+            appendLine("AI Stack host not set. Configure Tailscale IP in Settings -> STACK.", TerminalLineKind.WARNING, "GROVE")
+            return
+        }
+        val path = if (arg.trim().lowercase() == "status") "/api/garden/worker/status" else "/api/garden/board"
+        viewModelScope.launch {
+            aiStackClient.fetchRawEndpoint(sc, useLodestone = false, path = path)
+                .onSuccess { appendLine(it.take(900), TerminalLineKind.OUTPUT, "GROVE") }
+                .onFailure { appendLine("grove error: ${it.localizedMessage}", TerminalLineKind.ERROR, "GROVE") }
+        }
+    }
+
+    private fun handleWatchCommand(arg: String) {
+        val sc = aiConfig.value.stackConfig
+        val parts = arg.trim().split(Regex("\\s+"), limit = 2)
+        val sub = parts.firstOrNull().orEmpty().lowercase()
+        val rest = parts.getOrNull(1).orEmpty()
+        viewModelScope.launch {
+            when (sub) {
+                "", "sync" -> {
+                    if (sc.isConfigured()) {
+                        aiStackClient.probeStack(sc).onSuccess { _stackSnapshot.value = it }
+                    }
+                    watchBridgeClient.syncWatchFace(sc, _stackSnapshot.value)
+                        .onSuccess { appendLine(it, TerminalLineKind.SUCCESS, "WATCH") }
+                        .onFailure { appendLine(it.localizedMessage ?: "sync failed", TerminalLineKind.ERROR, "WATCH") }
+                }
+                "test", "ping" -> {
+                    val line = watchBridgeClient.formatCondensedWristLine(_stackSnapshot.value)
+                    watchBridgeClient.notify(sc, "Ping $line", kind = "info", project = "termhome")
+                        .onSuccess { appendLine(it, TerminalLineKind.SUCCESS, "WATCH") }
+                        .onFailure { appendLine(it.localizedMessage ?: "ping failed", TerminalLineKind.ERROR, "WATCH") }
+                }
+                "ask" -> {
+                    if (rest.isBlank()) {
+                        appendLine("usage: watch ask <question>", TerminalLineKind.WARNING, "WATCH")
+                    } else {
+                        watchBridgeClient.ask(sc, rest, project = "termhome")
+                            .onSuccess { appendLine(it, TerminalLineKind.SUCCESS, "WATCH") }
+                            .onFailure { appendLine(it.localizedMessage ?: "ask failed", TerminalLineKind.ERROR, "WATCH") }
+                    }
+                }
+                else -> appendLine("usage: watch [sync|test|ask <text>]", TerminalLineKind.WARNING, "WATCH")
+            }
+        }
     }
 
     private fun appendLine(

@@ -87,7 +87,8 @@ fun AiSuiteMessageCard(
     onSaveGeneratedImage: (Bitmap) -> Unit,
     onSaveArtifactToWorkspace: (String, String) -> Unit,
     onApproveAgentAction: (String, AgentProposedAction) -> Unit,
-    onRejectAgentAction: (String, AgentProposedAction) -> Unit
+    onRejectAgentAction: (String, AgentProposedAction) -> Unit,
+    onRespondApproval: (String, Boolean) -> Unit = { _, _ -> }
 ) {
     val palette = LocalTerminalPalette.current
     val cs = MaterialTheme.colorScheme
@@ -167,11 +168,13 @@ fun AiSuiteMessageCard(
                 AiSuiteWorkspace.GEMINI -> Icons.Filled.AutoAwesome
                 AiSuiteWorkspace.NOTEBOOK_LM -> Icons.Filled.MenuBook
                 AiSuiteWorkspace.ANTIGRAVITY -> Icons.Filled.RocketLaunch
+                AiSuiteWorkspace.STACK -> Icons.Filled.AutoAwesome
             }
             val suiteAccent = when (message.workspace) {
                 AiSuiteWorkspace.GEMINI -> cs.primary
                 AiSuiteWorkspace.NOTEBOOK_LM -> cs.secondary
                 AiSuiteWorkspace.ANTIGRAVITY -> palette.warning
+                AiSuiteWorkspace.STACK -> cs.secondary
             }
 
             Column(
@@ -234,6 +237,33 @@ fun AiSuiteMessageCard(
                         markdown = message.content,
                         onCopyCode = onCopy
                     )
+                }
+
+                if (message.needsApproval) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(palette.warning.copy(alpha = 0.12f))
+                            .border(0.75.dp, palette.warning.copy(alpha = 0.5f), RoundedCornerShape(10.dp))
+                            .padding(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "APPROVAL",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.warning,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.weight(1f))
+                        OutlinedButton(onClick = { onRespondApproval(message.id, false) }) {
+                            Text("DENY", color = palette.error)
+                        }
+                        OutlinedButton(onClick = { onRespondApproval(message.id, true) }) {
+                            Text("APPROVE", color = cs.primary, fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
 
                 // Nano Banana generated image card

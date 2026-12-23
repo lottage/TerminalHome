@@ -74,8 +74,8 @@ class AiRepository {
     private val httpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(60, TimeUnit.SECONDS)
-            .writeTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(150, TimeUnit.SECONDS)
+            .writeTimeout(25, TimeUnit.SECONDS)
             .build()
     }
 
@@ -153,6 +153,8 @@ class AiRepository {
                     append("\n=== END WORKSPACE SNAPSHOT ===\n")
                 }
             }
+
+            AiSuiteWorkspace.STACK -> "You are connected to the user's self-hosted AI Stack (Lodestone / StoneSage / Hearth / Grove) over Tailscale. Keep answers crisp and actionable."
         }
         return if (sharedRagContext.isNotBlank()) {
             buildString {
@@ -551,7 +553,7 @@ class AiRepository {
         }
 
         if (config.mode == AiBackendMode.LOCAL_API) {
-            val localPrompt = "$agentInstruction\nRespond in clear markdown with any proposed files."
+            val localPrompt = "$agentInstruction\nReturn ONLY a valid JSON object matching: {\"reply\": \"...\", \"planMarkdown\": \"...\", \"actions\": [{\"type\": \"WRITE_FILE|CREATE_DIR|RUN_CLI|SAVE_ARTIFACT\", \"pathOrCommand\": \"...\", \"content\": \"...\", \"summary\": \"...\"}]}. If no actions are needed, use an empty array."
             val text = streamLocalApi(
                 config = config,
                 systemPrompt = systemPrompt,
@@ -559,7 +561,7 @@ class AiRepository {
                 userPrompt = localPrompt,
                 onChunk = {}
             )
-            return AntigravityTurnResult(reply = text, planMarkdown = null, actions = emptyList())
+            return parseLocalAntigravityJson(text)
         }
 
         val actionSchema = Schema.obj(
@@ -650,6 +652,44 @@ class AiRepository {
         )
     }
 
+    private fun parseLocalAntigravityJson(raw: String): AntigravityTurnResult {
+        val trimmed = raw.trim()
+        val jsonCandidate = when {
+            trimmed.startsWith("{") -> trimmed
+            "```json" in trimmed -> trimmed.substringAfter("```json").substringBefore("```").trim()
+            "```" in trimmed -> trimmed.substringAfter("```").substringBefore("```").trim()
+            else -> {
+                val start = trimmed.indexOf('{')
+                val end = trimmed.lastIndexOf('}')
+                if (start >= 0 && end > start) trimmed.substring(start, end + 1) else ""
+            }
+        }
+        return runCatching {
+            if (jsonCandidate.isBlank()) throw IllegalArgumentException("Not JSON")
+            val root = JSONObject(jsonCandidate)
+            val reply = root.optString("reply", "").ifBlank { trimmed }
+            val planMd = if (root.isNull("planMarkdown")) null else root.optString("planMarkdown").takeIf { it.isNotBlank() }
+            val actionsArr = root.optJSONArray("actions") ?: JSONArray()
+            val parsedActions = (0 until actionsArr.length()).mapNotNull { i ->
+                val obj = actionsArr.optJSONObject(i) ?: return@mapNotNull null
+                val typeStr = obj.optString("type", "WRITE_FILE")
+                val type = AgentActionType.entries.firstOrNull { it.name == typeStr } ?: AgentActionType.WRITE_FILE
+                val target = obj.optString("pathOrCommand", "").trim()
+                if (target.isEmpty()) return@mapNotNull null
+                AgentProposedAction(
+                    id = UUID.randomUUID().toString(),
+                    type = type,
+                    pathOrCommand = target,
+                    content = obj.optString("content", ""),
+                    summary = obj.optString("summary", target)
+                )
+            }
+            AntigravityTurnResult(reply = reply, planMarkdown = planMd, actions = parsedActions)
+        }.getOrElse {
+            AntigravityTurnResult(reply = trimmed, planMarkdown = null, actions = emptyList())
+        }
+    }
+
     // --- 5. Local / Custom LLM API (OpenAI-Compatible & Ollama) ---
 
     private suspend fun streamLocalApi(
@@ -687,6 +727,11 @@ class AiRepository {
             .put("model", config.localModel.ifBlank { "local-gguf" })
             .put("messages", messagesArray)
             .put("stream", true)
+
+        val sessionId = config.stackConfig.sessionId.trim()
+        if (sessionId.isNotEmpty()) {
+            payload.put("user", sessionId)
+        }
 
         if (config.localProtocol == LocalApiProtocol.LLAMA_CPP_SERVER) {
             val lp = config.llamaCppParams
@@ -728,6 +773,9 @@ class AiRepository {
 
         if (config.localApiKey.isNotBlank()) {
             requestBuilder.header("Authorization", "Bearer ${config.localApiKey.trim()}")
+        }
+        if (sessionId.isNotEmpty()) {
+            requestBuilder.header("X-Session-Id", sessionId)
         }
 
         httpClient.newCall(requestBuilder.build()).execute().use { response ->

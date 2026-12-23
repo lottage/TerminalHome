@@ -47,7 +47,10 @@ fun TelemetryTopHeader(
     onToggleAppDrawer: () -> Unit,
     onOpenThemeSheet: () -> Unit,
     onOpenContextSettings: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    stackBadgeText: String? = null,
+    stackOnline: Boolean = false,
+    onTapStackBadge: () -> Unit = {}
 ) {
     val palette = LocalTerminalPalette.current
     val cs = MaterialTheme.colorScheme
@@ -91,7 +94,14 @@ fun TelemetryTopHeader(
                     text = telemetry.networkLabel,
                     accent = if (telemetry.networkLabel == "OFFLINE") palette.warning else palette.accentSecondary
                 )
-                if (telemetry.availRamMb > 0) {
+                if (!stackBadgeText.isNullOrBlank()) {
+                    Box(modifier = Modifier.clickable(onClick = onTapStackBadge)) {
+                        TelemetryBadge(
+                            text = stackBadgeText,
+                            accent = if (stackOnline) cs.primary else palette.warning
+                        )
+                    }
+                } else if (telemetry.availRamMb > 0) {
                     TelemetryBadge(
                         text = "${telemetry.availRamMb / 1024}.${(telemetry.availRamMb % 1024) / 100}G",
                         accent = palette.textMuted

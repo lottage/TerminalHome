@@ -2,9 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Normal install-time permissions only; zero broad storage or sensitive permissions -->
+    <!-- Normal install-time permissions + optional notification permission for watch-mirrored alerts -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- Targeted package visibility for launchable applications without QUERY_ALL_PACKAGES -->
     <queries>

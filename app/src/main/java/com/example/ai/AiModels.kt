@@ -16,7 +16,89 @@ enum class LocalApiProtocol(val label: String, val defaultPath: String) {
 enum class AiSuiteWorkspace(val label: String, val badge: String, val subtitle: String) {
     GEMINI("Gemini", "GEMINI", "Multimodal assistant, Gems, Canvas & Nano Banana"),
     NOTEBOOK_LM("NotebookLM", "NB-LM", "Grounded multi-source research & Audio Overview"),
-    ANTIGRAVITY("Antigravity", "AGENT", "Autonomous workspace coding, plans & artifacts")
+    ANTIGRAVITY("Antigravity", "AGENT", "Autonomous workspace coding, plans & artifacts"),
+    STACK("AI Stack", "STACK", "Lodestone Gateway, StoneSage Computer, Hearth, Grove & Watch")
+}
+
+enum class StackTargetMode(val label: String, val badge: String) {
+    STONESAGE_AGENT("StoneSage Agent", "AGENT"),
+    LODESTONE_GATEWAY("Lodestone Gateway", "GW")
+}
+
+data class WatchAgentState(
+    val name: String,
+    val status: String, // "run" | "wait" | "err" | "idle"
+    val detail: String = "",
+    val progress: Int? = null
+)
+
+data class AiStackConfig(
+    val host: String = "",
+    val lodestonePort: Int = 8000,
+    val lodestoneApiKey: String = "",
+    val lodestoneRole: String = "coordinator",
+    val stoneSagePort: Int = 8888,
+    val stoneSageApiKey: String = "",
+    val stoneSageAgentId: String = "courage-computer",
+    val targetMode: StackTargetMode = StackTargetMode.STONESAGE_AGENT,
+    val sessionId: String = "",
+    val injectRagIntoUserPrompt: Boolean = true,
+    val watchBridgeUrl: String = "",
+    val watchBridgeToken: String = "",
+    val watchMirrorNotifications: Boolean = true,
+    val watchPollEnabled: Boolean = true
+) {
+    fun normalizedHostBase(): String {
+        val raw = host.trim().trimEnd('/')
+        if (raw.isBlank()) return ""
+        return if (raw.startsWith("http://") || raw.startsWith("https://")) raw else "http://$raw"
+    }
+
+    fun lodestoneBaseUrl(): String {
+        val base = normalizedHostBase()
+        if (base.isBlank()) return ""
+        return "${stripPort(base)}:${lodestonePort.coerceIn(1, 65535)}"
+    }
+
+    fun stoneSageBaseUrl(): String {
+        val base = normalizedHostBase()
+        if (base.isBlank()) return ""
+        return "${stripPort(base)}:${stoneSagePort.coerceIn(1, 65535)}"
+    }
+
+    fun isConfigured(): Boolean = host.trim().isNotBlank()
+
+    private fun stripPort(url: String): String {
+        val schemeIdx = url.indexOf("://")
+        val afterScheme = if (schemeIdx >= 0) schemeIdx + 3 else 0
+        val pathIdx = url.indexOf('/', afterScheme).let { if (it < 0) url.length else it }
+        val authority = url.substring(afterScheme, pathIdx)
+        val cleanAuthority = if (authority.startsWith("[")) {
+            val closeBracket = authority.indexOf(']')
+            if (closeBracket >= 0) authority.substring(0, closeBracket + 1) else authority
+        } else {
+            authority.substringBefore(':')
+        }
+        return url.substring(0, afterScheme) + cleanAuthority
+    }
+}
+
+data class AiStackSnapshot(
+    val isReachable: Boolean = false,
+    val lodestoneHealthy: Boolean = false,
+    val stoneSageHealthy: Boolean = false,
+    val installedApps: List<String> = emptyList(),
+    val agents: List<WatchAgentState> = emptyList(),
+    val pendingApprovals: Int = 0,
+    val recentTps: Float? = null,
+    val idleGateOpen: Boolean? = null,
+    val discoveredLodestoneModels: List<String> = emptyList(),
+    val discoveredStoneSageAgents: List<String> = emptyList(),
+    val lastUpdatedMs: Long = 0L,
+    val summary: String = "Not connected"
+) {
+    val activeAgentCount: Int
+        get() = agents.count { it.status == "run" || it.status == "wait" }
 }
 
 enum class GeminiModelTier(
@@ -240,7 +322,8 @@ data class AiConfig(
     val llamaCppRepeatPenalty: Float = 1.1f,
     val llamaCppGgufHint: String = "",
     val llamaCppParams: LlamaCppParams = LlamaCppParams(),
-    val huggingFaceToken: String = ""
+    val huggingFaceToken: String = "",
+    val stackConfig: AiStackConfig = AiStackConfig()
 )
 
 data class LlamaCppParams(
@@ -469,7 +552,8 @@ data class ChatMessage(
     val canvasArtifactBody: String? = null,
     val podcastScript: List<PodcastLine> = emptyList(),
     val proposedActions: List<AgentProposedAction> = emptyList(),
-    val ragCitations: List<String> = emptyList()
+    val ragCitations: List<String> = emptyList(),
+    val needsApproval: Boolean = false
 )
 
 enum class ChatRole {
