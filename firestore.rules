@@ -1,0 +1,90 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && !id.matches('.*[/\\\\].*');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserAiProfile(data) {
+      return data.keys().hasAll([
+          'userId',
+          'displayName',
+          'email',
+          'dailyRequestLimit',
+          'requestsToday',
+          'totalRequests',
+          'totalEstimatedTokens',
+          'lastQuotaDay',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId',
+          'displayName',
+          'email',
+          'dailyRequestLimit',
+          'requestsToday',
+          'totalRequests',
+          'totalEstimatedTokens',
+          'lastQuotaDay',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.userId is string && isValidId(data.userId)
+        && data.displayName is string && data.displayName.size() <= 100
+        && data.email is string && data.email.size() <= 200
+        && data.dailyRequestLimit is int && data.dailyRequestLimit >= 1 && data.dailyRequestLimit <= 5000
+        && data.requestsToday is int && data.requestsToday >= 0 && data.requestsToday <= 100000
+        && data.totalRequests is int && data.totalRequests >= 0 && data.totalRequests <= 10000000
+        && data.totalEstimatedTokens is int && data.totalEstimatedTokens >= 0 && data.totalEstimatedTokens <= 1000000000
+        && data.lastQuotaDay is string && data.lastQuotaDay.size() >= 8 && data.lastQuotaDay.size() <= 16
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserAiProfile(incoming())
+        && incoming().userId == userId;
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidUserAiProfile(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt;
+      allow delete: if isOwner(userId);
+    }
+
+    // Default deny for all other paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

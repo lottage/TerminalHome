@@ -1,0 +1,80 @@
+package com.example.ui.theme
+
+import androidx.compose.ui.graphics.Color
+
+// Phosphor (Default Obsidian Terminal)
+val PhosphorBg = Color(0xFF0B0F14)
+val PhosphorSurface = Color(0xFF121821)
+val PhosphorSurfaceAlt = Color(0xFF1A222E)
+val PhosphorText = Color(0xFFE6EDF3)
+val PhosphorMuted = Color(0xFF8B949E)
+val PhosphorPrimary = Color(0xFF34D399)
+val PhosphorSecondary = Color(0xFF38BDF8)
+val PhosphorWarning = Color(0xFFFBBF24)
+val PhosphorError = Color(0xFFF87171)
+
+// Monokai
+val MonokaiBg = Color(0xFF272822)
+val MonokaiSurface = Color(0xFF2F3129)
+val MonokaiSurfaceAlt = Color(0xFF3E3D32)
+val MonokaiText = Color(0xFFF8F8F2)
+val MonokaiMuted = Color(0xFF90908A)
+val MonokaiPrimary = Color(0xFFA6E22E)
+val MonokaiSecondary = Color(0xFF66D9EF)
+val MonokaiWarning = Color(0xFFE6DB74)
+val MonokaiError = Color(0xFFF92672)
+
+// Solarized Dark
+val SolarizedDarkBg = Color(0xFF002B36)
+val SolarizedDarkSurface = Color(0xFF073642)
+val SolarizedDarkSurfaceAlt = Color(0xFF0E4554)
+val SolarizedDarkText = Color(0xFFEEE8D5)
+val SolarizedDarkMuted = Color(0xFF839496)
+val SolarizedDarkPrimary = Color(0xFF2AA198)
+val SolarizedDarkSecondary = Color(0xFF268BD2)
+val SolarizedDarkWarning = Color(0xFFB58900)
+val SolarizedDarkError = Color(0xFFDC322F)
+
+// Dracula
+val DraculaBg = Color(0xFF282A36)
+val DraculaSurface = Color(0xFF313442)
+val DraculaSurfaceAlt = Color(0xFF44475A)
+val DraculaText = Color(0xFFF8F8F2)
+val DraculaMuted = Color(0xFF9FA7C7)
+val DraculaPrimary = Color(0xFF50FA7B)
+val DraculaSecondary = Color(0xFFBD93F9)
+val DraculaWarning = Color(0xFFF1FA8C)
+val DraculaError = Color(0xFFFF5555)
+
+// Nord
+val NordBg = Color(0xFF2E3440)
+val NordSurface = Color(0xFF3B4252)
+val NordSurfaceAlt = Color(0xFF434C5E)
+val NordText = Color(0xFFECEFF4)
+val NordMuted = Color(0xFF9AA5B8)
+val NordPrimary = Color(0xFF88C0D0)
+val NordSecondary = Color(0xFFA3BE8C)
+val NordWarning = Color(0xFFEBCB8B)
+val NordError = Color(0xFFBF616A)
+
+// Gruvbox Dark
+val GruvboxBg = Color(0xFF282828)
+val GruvboxSurface = Color(0xFF32302F)
+val GruvboxSurfaceAlt = Color(0xFF3C3836)
+val GruvboxText = Color(0xFFEBDBB2)
+val GruvboxMuted = Color(0xFFA89984)
+val GruvboxPrimary = Color(0xFFB8BB26)
+val GruvboxSecondary = Color(0xFF83A598)
+val GruvboxWarning = Color(0xFFFABD2F)
+val GruvboxError = Color(0xFFFB4934)
+
+// Solarized Light (Paper)
+val PaperBg = Color(0xFFFDF6E3)
+val PaperSurface = Color(0xFFEEE8D5)
+val PaperSurfaceAlt = Color(0xFFE4DEC8)
+val PaperText = Color(0xFF073642)
+val PaperMuted = Color(0xFF586E75)
+val PaperPrimary = Color(0xFF1F8A82)
+val PaperSecondary = Color(0xFF1E6FB8)
+val PaperWarning = Color(0xFFB58900)
+val PaperError = Color(0xFFDC322F)

@@ -1,0 +1,6 @@
+{
+  "name": "TermHome",
+  "description": "A utilitarian CLI-style Android home launcher for software engineers with fuzzy app search, custom aliases, sorted app drawer and folders, interactive file explorer, web search, and a switchable Cloud Gemini / Local LLM chat assistant.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

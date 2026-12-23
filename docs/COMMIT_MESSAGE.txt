@@ -1,0 +1,34 @@
+feat: add CLI tap-to-type, wallpapers, dev tools, llama.cpp, collapsible Chromium browser, and release kit
+
+Upgrade TermHome across CLI ergonomics, appearance customization, developer
+diagnostics, local LLM inference, embedded web browsing, and store readiness:
+
+- CLI Home & Keyboard Ergonomics:
+  - Rename primary terminal tab and contextual labels from "TERM" to "CLI".
+  - Tap anywhere inside the terminal output buffer to focus the command prompt
+    and summon the soft keyboard.
+- Wallpaper Support & Theme Engine:
+  - Add Solid Theme, System Wallpaper (FLAG_SHOW_WALLPAPER), and Custom Photo
+    (zero-permission Android Photo Picker) modes with configurable scrim opacity
+    (45% / 65% / 80% / 92%) and CLI `wallpaper` command.
+- Developer Options & Live HUD:
+  - Add optional Live Dev HUD bar (API level, ABI, CPU cores, JVM heap, IPv4).
+  - Add live Device Diagnostics card and 8 Android developer settings shortcuts
+    (Dev Options, Wi-Fi, Overlay, Battery, App Info, Display, Storage, Usage).
+  - Add CLI network/system commands: `devinfo`, `ip`, `port <host> <port>`, and
+    `curl <url>`.
+- Local llama.cpp Integration:
+  - Add first-class `LLAMA_CPP_SERVER` protocol with `/health`, `/props`, and
+    `/v1/models` auto-discovery plus 1-tap Phone/LAN/Ollama/LM Studio presets.
+  - Expose sampling controls (`max_tokens`, `top_p`, `repeat_penalty`), model
+    selector chips, `.gguf` metadata picker, copyable `llama-server` command
+    helper, and quick CLOUD/LOCAL toggle pill in the chat header.
+- Collapsible Chromium Browser & Full WebView Settings:
+  - Scroll down to smoothly hide both the address bar and top telemetry header
+    for maximum reading area; scroll up or tap the floating BAR pill to restore.
+  - Expose Desktop Site Mode, inline Find-in-Page, Force Dark / Algorithmic
+    Darkening, JavaScript, DOM Storage, third-party cookie blocking, pinch-to-zoom,
+    page text scaling (85%-130%), share/external open, and 1-tap data clearing.
+- GitHub & Google Play Store Deployment Kit:
+  - Add README.md, docs/PLAY_STORE_LISTING.md, docs/COMMIT_MESSAGE.txt, and
+    pre-sized store/repo graphics under docs/assets/.
