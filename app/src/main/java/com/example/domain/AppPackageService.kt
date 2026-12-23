@@ -8,6 +8,7 @@ import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -111,8 +112,14 @@ class AppPackageService(private val context: Context) {
             "locale", "lang" -> Intent(Settings.ACTION_LOCALE_SETTINGS)
             "accessibility", "a11y" -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
             "security" -> Intent(Settings.ACTION_SECURITY_SETTINGS)
-            "notif", "notifications" -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
-                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            "notif", "notifications" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                }
+            } else {
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.parse("package:${context.packageName}")
+                }
             }
             "home", "launcher" -> Intent(Settings.ACTION_HOME_SETTINGS)
             else -> Intent(Settings.ACTION_SETTINGS)

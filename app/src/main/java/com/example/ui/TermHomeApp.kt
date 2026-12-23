@@ -1,12 +1,16 @@
 package com.example.ui
 
+import android.Manifest
 import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -309,6 +313,36 @@ fun TermHomeApp(
         }
     }
 
+    var pendingWatchPingAfterPermission by remember { mutableStateOf(false) }
+    val requestNotificationsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val shouldPing = pendingWatchPingAfterPermission
+        pendingWatchPingAfterPermission = false
+        if (granted) {
+            if (shouldPing) viewModel.sendWatchTestNotification()
+        } else {
+            scope.launch {
+                snackbarHostState.showSnackbar("Notification permission denied; watch alert mirroring requires it on Android 13+.")
+            }
+        }
+    }
+
+    val sendWatchPingWithPermission: () -> Unit = {
+        val needsRuntimePerm = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            aiConfig.stackConfig.watchMirrorNotifications &&
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        if (needsRuntimePerm) {
+            pendingWatchPingAfterPermission = true
+            requestNotificationsLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            viewModel.sendWatchTestNotification()
+        }
+    }
+
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
             when (event) {
@@ -582,7 +616,7 @@ fun TermHomeApp(
                                         watchSyncStatus = watchSyncStatus,
                                         onProbeStack = { viewModel.probeAiStack(syncWatch = true) },
                                         onSyncWatchNow = viewModel::syncWatchFaceNow,
-                                        onSendWatchPing = viewModel::sendWatchTestNotification,
+                                        onSendWatchPing = sendWatchPingWithPermission,
                                         onOpenCockpit = viewModel::openStoneSageCockpit,
                                         onRespondApproval = viewModel::respondToApproval
                                     )
@@ -910,7 +944,7 @@ fun TermHomeApp(
                 watchSyncStatus = watchSyncStatus,
                 onProbeStack = { viewModel.probeAiStack(syncWatch = true) },
                 onSyncWatchNow = viewModel::syncWatchFaceNow,
-                onSendWatchPing = viewModel::sendWatchTestNotification,
+                onSendWatchPing = sendWatchPingWithPermission,
                 onOpenCockpit = viewModel::openStoneSageCockpit
             )
         }

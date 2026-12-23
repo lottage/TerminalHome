@@ -11,8 +11,10 @@ import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 
 class FileSystemService(private val context: Context) {
 
@@ -271,18 +273,18 @@ class FileSystemService(private val context: Context) {
                 val bytes = when {
                     entry.localPath != null -> {
                         val file = resolveLocalFile(entry.localPath)
-                        file.inputStream().use { it.readNBytes(maxBytes) }
+                        file.inputStream().use { it.readUpToBytes(maxBytes) }
                     }
                     entry.absolutePath != null -> {
                         val file = File(entry.absolutePath)
-                        file.inputStream().use { it.readNBytes(maxBytes) }
+                        file.inputStream().use { it.readUpToBytes(maxBytes) }
                     }
                     entry.safTreeUri != null && entry.safDocumentId != null -> {
                         val docUri = DocumentsContract.buildDocumentUriUsingTree(
                             Uri.parse(entry.safTreeUri),
                             entry.safDocumentId
                         )
-                        context.contentResolver.openInputStream(docUri)?.use { it.readNBytes(maxBytes) }
+                        context.contentResolver.openInputStream(docUri)?.use { it.readUpToBytes(maxBytes) }
                             ?: throw IllegalStateException("Cannot read SAF file stream")
                     }
                     else -> throw IllegalArgumentException("Unsupported file location")
@@ -421,7 +423,7 @@ class FileSystemService(private val context: Context) {
             textFiles.take(maxFiles).forEach { file ->
                 val rel = file.relativeTo(workspaceRoot).path
                 val snippet = runCatching {
-                    file.inputStream().use { String(it.readNBytes(maxCharsPerFile * 2), Charsets.UTF_8) }
+                    file.inputStream().use { String(it.readUpToBytes(maxCharsPerFile * 2), Charsets.UTF_8) }
                 }.getOrDefault("").take(maxCharsPerFile)
                 if (snippet.isNotBlank()) {
                     append("\n--- FILE: $rel ---\n")
@@ -475,7 +477,7 @@ class FileSystemService(private val context: Context) {
                     val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
                     val snippet = runCatching {
                         context.contentResolver.openInputStream(docUri)?.use {
-                            String(it.readNBytes(maxCharsPerFile * 2), Charsets.UTF_8)
+                            String(it.readUpToBytes(maxCharsPerFile * 2), Charsets.UTF_8)
                         }
                     }.getOrNull().orEmpty().take(maxCharsPerFile)
                     if (snippet.isNotBlank()) {
@@ -598,7 +600,7 @@ class FileSystemService(private val context: Context) {
                         if (!name.isNullOrBlank()) displayName = name
                     }
                 }
-                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readNBytes(maxBytes) }
+                val bytes = context.contentResolver.openInputStream(uri)?.use { it.readUpToBytes(maxBytes) }
                     ?: throw IllegalStateException("Cannot read document stream")
                 val text = String(bytes, Charsets.UTF_8)
                 displayName to text
@@ -731,5 +733,19 @@ class FileSystemService(private val context: Context) {
             "yaml", "yml", "toml", "sh", "bash", "zsh", "c", "cpp", "h", "hpp", "rs", "go",
             "sql", "log", "csv", "ini", "conf", "cfg", "env", "gradle", "properties", "html", "css"
         )
+    }
+
+    private fun InputStream.readUpToBytes(maxBytes: Int): ByteArray {
+        if (maxBytes <= 0) return ByteArray(0)
+        val out = ByteArrayOutputStream(minOf(maxBytes, 8192))
+        val buffer = ByteArray(minOf(maxBytes, 8192))
+        var remaining = maxBytes
+        while (remaining > 0) {
+            val readCount = read(buffer, 0, minOf(buffer.size, remaining))
+            if (readCount <= 0) break
+            out.write(buffer, 0, readCount)
+            remaining -= readCount
+        }
+        return out.toByteArray()
     }
 }

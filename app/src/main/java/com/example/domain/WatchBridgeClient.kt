@@ -113,17 +113,21 @@ class WatchBridgeClient(private val context: Context) {
             val resp = postBridgeEvent(config.watchBridgeUrl, config.watchBridgeToken, "/events", payload)
             askId = resp?.optString("id")?.takeIf { it.isNotBlank() }
         }
-        if (config.watchMirrorNotifications) {
+        val mirrored = if (config.watchMirrorNotifications) {
             postCondensedAndroidNotification(
                 title = if (destructive) "⚠ ASK [$project]" else "? ASK [$project]",
                 body = text.take(120),
                 notifId = NOTIF_ID_BASE + 1
             )
+        } else {
+            false
         }
         if (askId != null) {
             Result.success("Watch ask sent (id: $askId)")
-        } else if (config.watchMirrorNotifications) {
+        } else if (mirrored) {
             Result.success("Watch ask mirrored via Android notification")
+        } else if (config.watchMirrorNotifications && !hasNotificationPermission()) {
+            Result.failure(IllegalStateException("Notification permission required to mirror watch asks on Android 13+."))
         } else {
             Result.failure(IllegalStateException("Watch bridge unreachable and Android watch mirroring is disabled."))
         }
@@ -160,7 +164,7 @@ class WatchBridgeClient(private val context: Context) {
         } else {
             null
         }
-        if (config.watchMirrorNotifications) {
+        val mirrored = if (config.watchMirrorNotifications) {
             val glyph = when (kind) {
                 "err" -> "✕"
                 "info" -> "◈"
@@ -171,11 +175,15 @@ class WatchBridgeClient(private val context: Context) {
                 body = text.take(120),
                 notifId = NOTIF_ID_BASE + 2
             )
+        } else {
+            false
         }
         if (bridgeResp != null) {
             Result.success("Watch bridge notified ($kind)")
-        } else if (config.watchMirrorNotifications) {
+        } else if (mirrored) {
             Result.success("Notification mirrored to watch ($kind)")
+        } else if (config.watchMirrorNotifications && !hasNotificationPermission()) {
+            Result.failure(IllegalStateException("Notification permission required to mirror alerts on Android 13+."))
         } else {
             Result.failure(IllegalStateException("Watch bridge not configured or unreachable."))
         }
@@ -239,17 +247,26 @@ class WatchBridgeClient(private val context: Context) {
         return "A:${snapshot.activeAgentCount}/${snapshot.agents.size} [$glyphs] $tpsStr$askStr"
     }
 
+    fun hasNotificationPermission(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
     fun postCondensedAndroidNotification(
         title: String,
         body: String,
         notifId: Int = NOTIF_ID_BASE
-    ) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
+    ): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) return
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
         }
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
@@ -259,8 +276,11 @@ class WatchBridgeClient(private val context: Context) {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .build()
-        runCatching {
+        return try {
             NotificationManagerCompat.from(context).notify(notifId, notification)
+            true
+        } catch (_: SecurityException) {
+            false
         }
     }
 

@@ -248,15 +248,39 @@ fun AiChatPane(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            val engineSummary = if (aiConfig.mode == AiBackendMode.CLOUD_GEMINI) {
-                "${aiConfig.geminiModel.label} • ${aiConfig.thinkingDepth.label}"
-            } else {
-                val prefix = when (aiConfig.localProtocol) {
-                    LocalApiProtocol.LLAMA_CPP_SERVER -> "llama.cpp"
-                    LocalApiProtocol.OLLAMA_CHAT -> "Ollama"
-                    LocalApiProtocol.OPENAI_COMPAT -> "Local API"
+            val isStackWorkspace = aiConfig.activeWorkspace == AiSuiteWorkspace.STACK
+            val sc = aiConfig.stackConfig
+            val engineSummary = when {
+                isStackWorkspace -> {
+                    if (!sc.isConfigured()) {
+                        "AI Stack • Set Tailscale host"
+                    } else if (sc.targetMode == StackTargetMode.STONESAGE_AGENT) {
+                        "StoneSage: ${sc.stoneSageAgentId.ifBlank { "computer" }}"
+                    } else {
+                        "Lodestone: ${sc.lodestoneRole.ifBlank { "coordinator" }}"
+                    }
                 }
-                "$prefix: ${aiConfig.localModel.ifBlank { "local" }}"
+                aiConfig.mode == AiBackendMode.CLOUD_GEMINI -> {
+                    "${aiConfig.geminiModel.label} • ${aiConfig.thinkingDepth.label}"
+                }
+                else -> {
+                    val prefix = when (aiConfig.localProtocol) {
+                        LocalApiProtocol.LLAMA_CPP_SERVER -> "llama.cpp"
+                        LocalApiProtocol.OLLAMA_CHAT -> "Ollama"
+                        LocalApiProtocol.OPENAI_COMPAT -> "Local API"
+                    }
+                    "$prefix: ${aiConfig.localModel.ifBlank { "local" }}"
+                }
+            }
+            val badgeAccent = when {
+                isStackWorkspace -> cs.secondary
+                aiConfig.mode == AiBackendMode.CLOUD_GEMINI -> cs.primary
+                else -> cs.secondary
+            }
+            val badgeText = when {
+                isStackWorkspace -> "STACK"
+                aiConfig.mode == AiBackendMode.CLOUD_GEMINI -> "CLOUD"
+                else -> "LOCAL"
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -267,39 +291,44 @@ fun AiChatPane(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(999.dp))
-                        .background(
-                            if (aiConfig.mode == AiBackendMode.CLOUD_GEMINI) cs.primary.copy(alpha = 0.14f)
-                            else cs.secondary.copy(alpha = 0.16f)
-                        )
+                        .background(badgeAccent.copy(alpha = 0.15f))
                         .border(
                             0.75.dp,
-                            if (aiConfig.mode == AiBackendMode.CLOUD_GEMINI) cs.primary.copy(alpha = 0.55f)
-                            else cs.secondary.copy(alpha = 0.65f),
+                            badgeAccent.copy(alpha = 0.6f),
                             RoundedCornerShape(999.dp)
                         )
                         .clickable {
-                            val next = if (aiConfig.mode == AiBackendMode.CLOUD_GEMINI) {
-                                AiBackendMode.LOCAL_API
+                            if (isStackWorkspace) {
+                                val nextTarget = if (sc.targetMode == StackTargetMode.STONESAGE_AGENT) {
+                                    StackTargetMode.LODESTONE_GATEWAY
+                                } else {
+                                    StackTargetMode.STONESAGE_AGENT
+                                }
+                                onUpdateAiConfig(aiConfig.copy(stackConfig = sc.copy(targetMode = nextTarget)))
                             } else {
-                                AiBackendMode.CLOUD_GEMINI
+                                val next = if (aiConfig.mode == AiBackendMode.CLOUD_GEMINI) {
+                                    AiBackendMode.LOCAL_API
+                                } else {
+                                    AiBackendMode.CLOUD_GEMINI
+                                }
+                                onUpdateAiConfig(aiConfig.copy(mode = next))
                             }
-                            onUpdateAiConfig(aiConfig.copy(mode = next))
                         }
                         .padding(horizontal = 7.dp, vertical = 3.dp)
                         .testTag("ai_quick_backend_toggle"),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = if (aiConfig.mode == AiBackendMode.CLOUD_GEMINI) "CLOUD" else "LOCAL",
+                        text = badgeText,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (aiConfig.mode == AiBackendMode.CLOUD_GEMINI) cs.primary else cs.secondary,
+                        color = badgeAccent,
                         fontWeight = FontWeight.Bold
                     )
                 }
                 Text(
                     text = engineSummary,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (aiConfig.mode == AiBackendMode.CLOUD_GEMINI) cs.primary else cs.secondary,
+                    color = badgeAccent,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

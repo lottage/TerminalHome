@@ -2058,15 +2058,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun sendAiPrompt(
         prompt: String,
         mirrorToTerminal: Boolean = false,
-        forcedArtifactFileName: String? = null
+        forcedArtifactFileName: String? = null,
+        forcedWorkspace: AiSuiteWorkspace? = null
     ) {
         val clean = prompt.trim()
         if (clean.isEmpty()) return
         val cfg = aiConfig.value
-        val activeWs = if (mirrorToTerminal) AiSuiteWorkspace.GEMINI else cfg.activeWorkspace
+        val activeWs = forcedWorkspace ?: if (mirrorToTerminal) AiSuiteWorkspace.GEMINI else cfg.activeWorkspace
         val effectiveCfg = cfg.copy(activeWorkspace = activeWs)
 
-        if (effectiveCfg.mode == AiBackendMode.CLOUD_GEMINI) {
+        if (activeWs != AiSuiteWorkspace.STACK && effectiveCfg.mode == AiBackendMode.CLOUD_GEMINI) {
             checkPersonalCloudQuota()?.let { quotaError ->
                 _aiStreamState.value = AiStreamState.Error(quotaError)
                 if (mirrorToTerminal) appendLine(quotaError, TerminalLineKind.WARNING, "QUOTA")
@@ -3107,7 +3108,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             watchBridgeClient.resolve(sc, messageId)
         }
         updateAiConfig(aiConfig.value.copy(activeWorkspace = AiSuiteWorkspace.STACK))
-        sendAiPrompt(if (approved) "yes" else "no")
+        sendAiPrompt(if (approved) "yes" else "no", forcedWorkspace = AiSuiteWorkspace.STACK)
     }
 
     fun openStoneSageCockpit() {

@@ -19,6 +19,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,6 +29,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalLocale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -38,7 +41,6 @@ import com.example.ai.WatchAgentState
 import com.example.ui.theme.LocalTerminalPalette
 import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 
 /**
  * Dynamic condensed Garmin Instinct-2 style WatchFace HUD preview & live wrist telemetry card.
@@ -58,7 +60,11 @@ fun WatchFaceHudCard(
 ) {
     val palette = LocalTerminalPalette.current
     val cs = MaterialTheme.colorScheme
-    val timeText = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+    val locale = LocalLocale.current.platformLocale
+    val timeFormatter = remember(locale) { SimpleDateFormat("HH:mm", locale) }
+    val timeText = remember(snapshot.lastUpdatedMs, locale) {
+        timeFormatter.format(Date(if (snapshot.lastUpdatedMs > 0L) snapshot.lastUpdatedMs else System.currentTimeMillis()))
+    }
     val activeAgents = snapshot.agents.filter { it.status == "run" || it.status == "wait" }
     val displayAgents = if (activeAgents.isNotEmpty()) activeAgents else snapshot.agents
     val activeCount = activeAgents.size
@@ -107,14 +113,14 @@ fun WatchFaceHudCard(
                 modifier = Modifier
                     .size(148.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFF0A0D0A))
+                    .background(palette.background)
                     .border(2.dp, cs.primary.copy(alpha = 0.7f), CircleShape)
                     .padding(10.dp)
             ) {
-                val ink = Color(0xFFE6F4EA)
-                val dim = Color(0xFF6B8573)
-                val alert = Color(0xFFFFB74D)
-                val err = Color(0xFFFF6B6B)
+                val ink = palette.textPrimary
+                val dim = palette.textMuted
+                val alert = palette.warning
+                val err = palette.error
 
                 // Instinct 2 upper-right subscreen circle (Active count or !N approval alert)
                 Box(
@@ -122,7 +128,7 @@ fun WatchFaceHudCard(
                         .align(Alignment.TopEnd)
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(if (snapshot.pendingApprovals > 0) alert.copy(alpha = 0.2f) else Color(0xFF141C16))
+                        .background(if (snapshot.pendingApprovals > 0) alert.copy(alpha = 0.2f) else palette.surfaceElevated)
                         .border(
                             1.25.dp,
                             if (snapshot.pendingApprovals > 0) alert else ink.copy(alpha = 0.65f),
@@ -277,13 +283,17 @@ fun WatchFaceHudCard(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedButton(
                         onClick = onSyncWatchNow,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("watch_hud_sync_button")
                     ) {
                         Text("SYNC", fontSize = 10.sp, maxLines = 1)
                     }
                     OutlinedButton(
                         onClick = onSendTestAlert,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("watch_hud_ping_button")
                     ) {
                         Text("PING", fontSize = 10.sp, maxLines = 1)
                     }

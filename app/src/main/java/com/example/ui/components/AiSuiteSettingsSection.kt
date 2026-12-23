@@ -1662,13 +1662,14 @@ private fun AiStackSettingsTab(
                 saveStackDrafts()
                 onProbeStack()
             },
-            modifier = Modifier.weight(1f)
+            modifier = Modifier
+                .weight(1f)
+                .testTag("stack_probe_button")
         ) {
             Text("PROBE STACK", maxLines = 1)
         }
         Button(
             onClick = {
-                saveStackDrafts()
                 onUpdateAiConfig(
                     aiConfig.copy(
                         activeWorkspace = AiSuiteWorkspace.STACK,
@@ -1686,7 +1687,9 @@ private fun AiStackSettingsTab(
                     )
                 )
             },
-            modifier = Modifier.weight(1f)
+            modifier = Modifier
+                .weight(1f)
+                .testTag("stack_save_use_button")
         ) {
             Text("SAVE & USE", maxLines = 1)
         }
@@ -1696,7 +1699,9 @@ private fun AiStackSettingsTab(
             saveStackDrafts()
             onOpenCockpit()
         },
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("stack_open_cockpit_button")
     ) {
         Text("OPEN STONESAGE COCKPIT IN BROWSER")
     }

@@ -41,13 +41,13 @@ fun TelemetryTopHeader(
     activePage: Int, // 0 = WEB (swipe right), 1 = CLI (home), 2 = CHAT (swipe left)
     isAppDrawerOpen: Boolean,
     activeSettingsContext: SettingsContext,
-    hasWallpaper: Boolean = false,
-    devHudSummary: String? = null,
     onSelectPage: (Int) -> Unit,
     onToggleAppDrawer: () -> Unit,
     onOpenThemeSheet: () -> Unit,
     onOpenContextSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    hasWallpaper: Boolean = false,
+    devHudSummary: String? = null,
     stackBadgeText: String? = null,
     stackOnline: Boolean = false,
     onTapStackBadge: () -> Unit = {}
@@ -95,7 +95,13 @@ fun TelemetryTopHeader(
                     accent = if (telemetry.networkLabel == "OFFLINE") palette.warning else palette.accentSecondary
                 )
                 if (!stackBadgeText.isNullOrBlank()) {
-                    Box(modifier = Modifier.clickable(onClick = onTapStackBadge)) {
+                    Box(
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable(onClick = onTapStackBadge)
+                            .testTag("telemetry_stack_badge"),
+                        contentAlignment = Alignment.Center
+                    ) {
                         TelemetryBadge(
                             text = stackBadgeText,
                             accent = if (stackOnline) cs.primary else palette.warning
@@ -202,9 +208,9 @@ private fun SpatialNavButton(
     label: String,
     selected: Boolean,
     testTag: String,
-    accentSecondary: Boolean = false,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    accentSecondary: Boolean = false
 ) {
     val palette = LocalTerminalPalette.current
     val cs = MaterialTheme.colorScheme
