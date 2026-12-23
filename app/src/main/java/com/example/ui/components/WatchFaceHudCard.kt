@@ -3,7 +3,6 @@ package com.example.ui.components
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,27 +16,27 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BatteryStd
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsWalk
-import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Token
-import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -46,7 +45,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -58,23 +61,44 @@ import com.example.R
 import com.example.ai.AiStackSnapshot
 import com.example.ai.WatchAgentState
 import com.example.ui.theme.LocalTerminalPalette
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
 private val MicroFiveFontFamily = FontFamily(Font(R.font.micro5_regular, FontWeight.Normal))
 
 /**
- * Pixel-faithful Compose port of the existing StoneSage Garmin Instinct 2 watch face
- * (`stonesage-watch/watch-face/source/FaceView.mc` + `Metrics.mc` + `Micro5-Regular.ttf`):
+ * Garmin Instinct 2 physical display shape (`SCREEN_SHAPE_SEMI_OCTAGON`, 176x176):
+ * 45-degree chamfered corners (~22% corner cut) matching the rugged octagonal bezel.
+ */
+private val Instinct2SemiOctagonShape = GenericShape { size, _ ->
+    val w = size.width
+    val h = size.height
+    val c = w * 0.22f
+    moveTo(c, 0f)
+    lineTo(w - c, 0f)
+    lineTo(w, c)
+    lineTo(w, h - c)
+    lineTo(w - c, h)
+    lineTo(c, h)
+    lineTo(0f, h - c)
+    lineTo(0f, c)
+    close()
+}
+
+/**
+ * Hardware-accurate Garmin Instinct 2 (176x176, 1-bit monochrome MIP, non-touchscreen)
+ * watch face preview modeled directly on `stonesage-watch/watch-face/source/FaceView.mc`:
  *
- * - Upper-left bezel-clamped column: Link + Battery, Steps + HR, Date (Micro 5), Big Time
- * - Upper-right Instinct 2 subscreen ring (Slot 2): Notification / Pending badge
- * - Two 2-column metric rows (Slots 4/5: Claude/Local tokens, Slots 6/7: Pending Asks / TPS)
- * - Horizontal divider (`8%`..`92%`)
- * - Lower half: Dynamic circled robot-head roster (Filled = running/active, Outlined = idle),
- *   auto-sizing to fit any number of agents along the circular bezel chord, followed by the
- *   focused agent's state glyph, name (`idx/total`), optional progress bar, and `N ASK` or freshness dot.
+ * - Strictly 1-bit monochrome (`Color.Black` / `Color.White` only — no color, gray, or alpha).
+ * - Non-touchscreen: zero touch targets on the dial; focused agent auto-rotates once per minute
+ *   (`Calendar.MINUTE % agents.size`), matching `FaceView.mc` (`rotateAgents`).
+ * - Exact Instinct 2 `SCREEN_SHAPE_SEMI_OCTAGON` bezel and upper-right circular subscreen window
+ *   (`x=114, y=0, w=62, h=62` on 176x176, with physical raised polymer bezel ring).
+ * - Dynamic bottom roster: 1-bit pixel-art 3D-world archetype avatars (inverted white-fill = active,
+ *   double-ring = waiting for approval, hollow 1px = idle) + `Micro 5` nano names + active count.
  */
 @Composable
 fun WatchFaceHudCard(
@@ -87,15 +111,30 @@ fun WatchFaceHudCard(
     val palette = LocalTerminalPalette.current
     val cs = MaterialTheme.colorScheme
 
-    val now = remember(snapshot.lastUpdatedMs) { Date() }
+    var minuteTick by remember { mutableIntStateOf(Calendar.getInstance().get(Calendar.MINUTE)) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            minuteTick = Calendar.getInstance().get(Calendar.MINUTE)
+            delay(15_000L)
+        }
+    }
+
+    val now = remember(minuteTick, snapshot.lastUpdatedMs) { Date() }
     val timeText = remember(now) { SimpleDateFormat("H:mm", Locale.getDefault()).format(now) }
     val dateText = remember(now) { SimpleDateFormat("EEE d MMM", Locale.US).format(now).uppercase() }
 
-    val agents = snapshot.agents
-    val activeCount = snapshot.activeAgentCount
-    var focusedIndex by remember(agents.size) { mutableIntStateOf(0) }
-    val safeFocusIdx = if (agents.isNotEmpty()) focusedIndex % agents.size else 0
-    val focusedAgent: WatchAgentState? = agents.getOrNull(safeFocusIdx)
+    val displayRoster = remember(snapshot.agents) {
+        if (snapshot.agents.isNotEmpty()) snapshot.agents else listOf(
+            WatchAgentState("coordinator", "run", archetype = "engineer"),
+            WatchAgentState("worker", "idle", archetype = "robot"),
+            WatchAgentState("computer", "wait", avatarEmoji = "🏠"),
+            WatchAgentState("atlas", "idle", archetype = "hero"),
+            WatchAgentState("grove", "run", archetype = "mystic")
+        )
+    }
+    val activeCount = displayRoster.count { it.status == "run" || it.status == "wait" }
+    val focusIdx = if (displayRoster.isNotEmpty()) minuteTick % displayRoster.size else 0
+    val focusedAgent = displayRoster.getOrNull(focusIdx)
 
     val ageMin: Int? = if (snapshot.lastUpdatedMs > 0L) {
         ((System.currentTimeMillis() - snapshot.lastUpdatedMs) / 60_000L).toInt().coerceAtLeast(0)
@@ -117,13 +156,13 @@ fun WatchFaceHudCard(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "STONESAGE WATCH FACE (INSTINCT 2)",
+                text = "INSTINCT 2 (1-BIT MIP • NON-TOUCH)",
                 style = MaterialTheme.typography.labelSmall,
                 color = cs.primary,
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "ROSTER: $activeCount/${agents.size}",
+                text = "AUTO 1m • $activeCount/${displayRoster.size}",
                 style = MaterialTheme.typography.labelSmall,
                 color = palette.textMuted,
                 fontFamily = FontFamily.Monospace
@@ -135,27 +174,29 @@ fun WatchFaceHudCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // 176x176-proportioned Instinct 2 Monochrome Face (rendered at 176dp for 1:1 clarity)
+            // Exact 176x176 semi-octagonal Instinct 2 casing (non-touchscreen)
             Box(
                 modifier = Modifier
                     .size(176.dp)
-                    .clip(CircleShape)
+                    .clip(Instinct2SemiOctagonShape)
                     .background(Color.Black)
-                    .border(2.dp, Color(0xFF3A443E), CircleShape)
-                    .clickable(enabled = agents.size > 1) { focusedIndex = (safeFocusIdx + 1) % agents.size }
+                    .border(2.dp, Color(0xFF454E49), Instinct2SemiOctagonShape)
             ) {
-                val white = Color.White
-                val dim = Color(0xFF888888)
+                val ink = Color.White
+                val bg = Color.Black
 
-                // Instinct 2 Upper-Right Subscreen Ring (Slot 2: Notifications / Pending)
+                // Physical raised Instinct 2 upper-right subscreen ring (x=114, y=0, 62x62)
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .offset(x = (-10).dp, y = 8.dp)
-                        .size(54.dp)
+                        .offset(x = (-2).dp, y = 2.dp)
+                        .size(58.dp)
                         .clip(CircleShape)
-                        .background(Color.Black)
-                        .border(1.5.dp, white, CircleShape),
+                        .background(bg)
+                        .border(2.5.dp, Color(0xFF454E49), CircleShape)
+                        .padding(3.dp)
+                        .clip(CircleShape)
+                        .border(1.dp, ink, CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Column(
@@ -165,12 +206,12 @@ fun WatchFaceHudCard(
                         Icon(
                             imageVector = Icons.Filled.Notifications,
                             contentDescription = "Notifications",
-                            tint = white,
-                            modifier = Modifier.size(14.dp)
+                            tint = ink,
+                            modifier = Modifier.size(13.dp)
                         )
                         Text(
                             text = snapshot.pendingApprovals.toString(),
-                            color = white,
+                            color = ink,
                             fontFamily = MicroFiveFontFamily,
                             fontSize = 15.sp,
                             lineHeight = 14.sp
@@ -178,15 +219,15 @@ fun WatchFaceHudCard(
                     }
                 }
 
-                // Upper-Left Column (clamped left of subscreen): TopRow, HealthRow, Date, Big Time
+                // Upper-Left Column strictly inside x < 110 (left of physical subscreen wall)
                 Column(
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(start = 18.dp, top = 10.dp)
-                        .width(96.dp),
+                        .padding(start = 16.dp, top = 6.dp)
+                        .width(92.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    // Row 1: Link + Battery
+                    // Row 1: Link + Battery (strict 1-bit: filled link vs hollow box if stale)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -194,23 +235,15 @@ fun WatchFaceHudCard(
                         Icon(
                             imageVector = Icons.Filled.Link,
                             contentDescription = "Bridge Link",
-                            tint = if (linkFresh) white else dim,
+                            tint = ink,
                             modifier = Modifier.size(10.dp)
                         )
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Icon(
-                                imageVector = Icons.Filled.BatteryStd,
-                                contentDescription = "Battery",
-                                tint = white,
-                                modifier = Modifier.size(10.dp)
-                            )
-                            Text(
-                                text = "84%",
-                                color = white,
-                                fontFamily = MicroFiveFontFamily,
-                                fontSize = 12.sp,
-                                lineHeight = 11.sp
-                            )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Icon(Icons.Filled.BatteryStd, null, tint = ink, modifier = Modifier.size(10.dp))
+                            Text("84%", color = ink, fontFamily = MicroFiveFontFamily, fontSize = 12.sp, lineHeight = 11.sp)
                         }
                     }
 
@@ -220,155 +253,136 @@ fun WatchFaceHudCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Icon(Icons.Filled.DirectionsWalk, null, tint = white, modifier = Modifier.size(10.dp))
-                            Text("6.2k", color = white, fontFamily = MicroFiveFontFamily, fontSize = 12.sp, lineHeight = 11.sp)
+                            Icon(Icons.Filled.DirectionsWalk, null, tint = ink, modifier = Modifier.size(10.dp))
+                            Text("6.4k", color = ink, fontFamily = MicroFiveFontFamily, fontSize = 12.sp, lineHeight = 11.sp)
                         }
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Icon(Icons.Filled.Favorite, null, tint = white, modifier = Modifier.size(9.dp))
-                            Text("68", color = white, fontFamily = MicroFiveFontFamily, fontSize = 12.sp, lineHeight = 11.sp)
+                            Icon(Icons.Filled.Favorite, null, tint = ink, modifier = Modifier.size(9.dp))
+                            Text("68", color = ink, fontFamily = MicroFiveFontFamily, fontSize = 12.sp, lineHeight = 11.sp)
                         }
                     }
 
                     // Row 3: Plain Date (Micro 5)
                     Text(
                         text = dateText,
-                        color = white,
+                        color = ink,
                         fontFamily = MicroFiveFontFamily,
-                        fontSize = 13.sp,
-                        lineHeight = 12.sp,
+                        fontSize = 12.sp,
+                        lineHeight = 11.sp,
                         maxLines = 1
                     )
 
-                    // Row 4: Big Prominent System Time
+                    // Row 4: Prominent System Time
                     Text(
                         text = timeText,
-                        color = white,
-                        fontSize = 26.sp,
+                        color = ink,
+                        fontSize = 24.sp,
                         fontWeight = FontWeight.Bold,
                         fontFamily = FontFamily.SansSerif,
-                        lineHeight = 26.sp,
+                        lineHeight = 24.sp,
                         maxLines = 1
                     )
                 }
 
-                // Configurable 2x2 Data Rows (Slots 4/5 & Slots 6/7) + Divider + Lower Status Half
+                // Full-width zone below subscreen (y >= 68): Slots 4/5, Slots 6/7, Divider, Dynamic 1-bit Roster
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(top = 74.dp, bottom = 10.dp),
+                        .padding(top = 66.dp, bottom = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     // Row 1: Slot 4 (Claude tokens) | Slot 5 (Local tokens)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp),
+                            .padding(horizontal = 14.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        FaceMetricSlot(Icons.Filled.Token, "${snapshot.discoveredLodestoneModels.size}m", white)
-                        FaceMetricSlot(Icons.Filled.Memory, "${snapshot.discoveredStoneSageAgents.size}a", white)
+                        MonoMetricSlot(Icons.Filled.Token, "${snapshot.discoveredLodestoneModels.size}m", ink)
+                        MonoMetricSlot(Icons.Filled.Memory, "${snapshot.discoveredStoneSageAgents.size}a", ink)
                     }
-
-                    Spacer(Modifier.height(2.dp))
 
                     // Row 2: Slot 6 (Pending Asks) | Slot 7 (Live TPS)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp),
+                            .padding(horizontal = 14.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        FaceMetricSlot(Icons.Filled.Notifications, snapshot.pendingApprovals.toString(), white)
-                        FaceMetricSlot(
+                        MonoMetricSlot(Icons.Filled.Notifications, snapshot.pendingApprovals.toString(), ink)
+                        MonoMetricSlot(
                             Icons.Filled.Speed,
                             snapshot.recentTps?.let { "${it.toInt()}/s" } ?: "--",
-                            white
+                            ink
                         )
                     }
 
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(3.dp))
 
-                    // Horizontal Divider (w * 0.08 .. w * 0.92) + inline active count pill
+                    // Divider with inline 1-bit active count badge
                     Row(
-                        modifier = Modifier.fillMaxWidth(0.86f),
+                        modifier = Modifier.fillMaxWidth(0.88f),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Canvas(modifier = Modifier.weight(1f).height(1.dp)) {
-                            drawLine(white, Offset(0f, 0f), Offset(size.width, 0f), strokeWidth = 1.5f)
+                            drawLine(ink, Offset(0f, 0f), Offset(size.width, 0f), strokeWidth = 1.5f)
                         }
                         Text(
-                            text = if (activeCount > 0) "$activeCount/${agents.size} ACT" else "IDLE",
-                            color = if (activeCount > 0) white else dim,
+                            text = if (activeCount > 0) "$activeCount/${displayRoster.size} ACT" else "IDLE",
+                            color = ink,
                             fontFamily = MicroFiveFontFamily,
                             fontSize = 11.sp,
                             lineHeight = 10.sp
                         )
                         Canvas(modifier = Modifier.weight(1f).height(1.dp)) {
-                            drawLine(white, Offset(0f, 0f), Offset(size.width, 0f), strokeWidth = 1.5f)
+                            drawLine(ink, Offset(0f, 0f), Offset(size.width, 0f), strokeWidth = 1.5f)
                         }
                     }
 
                     Spacer(Modifier.height(3.dp))
 
-                    // Lower Half: Dynamic 3D-World Avatar Roster (distinct emoji per archetype + nano name)
-                    val displayRoster = if (agents.isNotEmpty()) agents else listOf(
-                        WatchAgentState("coordinator", "run", archetype = "engineer"),
-                        WatchAgentState("worker", "idle", archetype = "robot"),
-                        WatchAgentState("computer", "wait", avatarEmoji = "🏠"),
-                        WatchAgentState("atlas", "idle", archetype = "hero"),
-                        WatchAgentState("grove", "run", archetype = "mystic")
-                    )
+                    // Dynamic 1-bit Monochrome 3D-World Avatar Roster (strictly black & white)
                     val count = displayRoster.size
-                    val glyphDiameter = when {
+                    val circleSize = when {
                         count <= 3 -> 24.dp
                         count <= 5 -> 20.dp
                         else -> 16.dp
-                    }
-                    val emojiSize = when {
-                        count <= 3 -> 12.sp
-                        count <= 5 -> 10.sp
-                        else -> 8.5.sp
                     }
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(if (count <= 4) 5.dp else 3.dp),
                         verticalAlignment = Alignment.Top
                     ) {
-                        displayRoster.take(7).forEachIndexed { idx, agent ->
-                            val isActive = agent.status == "run" || agent.status == "wait"
+                        displayRoster.take(7).forEach { agent ->
+                            val isRun = agent.status == "run"
                             val isWait = agent.status == "wait"
                             val isErr = agent.status == "err"
-                            val isFocused = idx == safeFocusIdx
-                            val ringColor = when {
-                                isWait -> Color(0xFFFFB74D)
-                                isErr -> Color(0xFFFF6B6B)
-                                isActive -> white
-                                else -> dim
-                            }
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier.clickable { focusedIndex = idx }
-                            ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                // Pure 1-bit contrast:
+                                // run  -> solid WHITE fill + BLACK punched-out 1-bit avatar
+                                // wait -> double WHITE ring + WHITE avatar (high-contrast alert)
+                                // idle -> thin 1px WHITE outline + WHITE outline avatar
                                 Box(
                                     modifier = Modifier
-                                        .size(glyphDiameter)
+                                        .size(circleSize)
                                         .clip(CircleShape)
-                                        .background(if (isActive) ringColor.copy(alpha = 0.22f) else Color.Transparent)
-                                        .border(if (isFocused) 1.5.dp else 1.dp, ringColor, CircleShape),
+                                        .background(if (isRun) ink else bg)
+                                        .border(if (isWait) 2.dp else 1.dp, ink, CircleShape),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text(
-                                        text = agent.resolvedAvatarEmoji(),
-                                        fontSize = emojiSize,
-                                        lineHeight = emojiSize,
-                                        color = if (isActive) white else dim
-                                    )
+                                    Canvas(modifier = Modifier.size(circleSize * 0.62f)) {
+                                        drawMono3dAvatar(
+                                            agent = agent,
+                                            color = if (isRun) bg else ink,
+                                            isError = isErr
+                                        )
+                                    }
                                 }
                                 Text(
                                     text = agent.shortName(),
-                                    color = if (isActive || isFocused) white else dim,
+                                    color = ink,
                                     fontFamily = MicroFiveFontFamily,
                                     fontSize = 10.sp,
                                     lineHeight = 9.sp,
@@ -380,29 +394,20 @@ fun WatchFaceHudCard(
 
                     Spacer(Modifier.height(2.dp))
 
-                    // Focused Agent Line: Avatar + State Glyph + Name (idx/total)
-                    val shownFocus = focusedAgent ?: displayRoster.getOrNull(safeFocusIdx)
-                    if (shownFocus == null) {
-                        Text(
-                            text = if (snapshot.isReachable) "IDLE" else "NO LINK",
-                            color = white,
-                            fontFamily = MicroFiveFontFamily,
-                            fontSize = 12.sp,
-                            lineHeight = 11.sp
-                        )
-                    } else {
+                    // Auto-rotated Focused Agent Line
+                    if (focusedAgent != null) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            AgentStateIcon(shownFocus.status, white)
+                            MonoStateIcon(focusedAgent.status, ink)
                             val label = buildString {
-                                append(shownFocus.name.take(10).uppercase())
-                                if (displayRoster.size > 1) append(" ${safeFocusIdx + 1}/${displayRoster.size}")
+                                append(focusedAgent.name.take(10).uppercase())
+                                if (displayRoster.size > 1) append(" ${focusIdx + 1}/${displayRoster.size}")
                             }
                             Text(
                                 text = label,
-                                color = white,
+                                color = ink,
                                 fontFamily = MicroFiveFontFamily,
                                 fontSize = 12.sp,
                                 lineHeight = 11.sp,
@@ -411,26 +416,32 @@ fun WatchFaceHudCard(
                         }
                     }
 
-                    // Bottom Line: "N ASK" or Freshness dot + age
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        if (snapshot.pendingApprovals > 0) {
+                    // Bottom Line: Inverted 1-bit "N ASK" badge OR Freshness dot
+                    if (snapshot.pendingApprovals > 0) {
+                        Box(
+                            modifier = Modifier
+                                .background(ink)
+                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                        ) {
                             Text(
                                 text = "${snapshot.pendingApprovals} ASK",
-                                color = Color(0xFFFFB74D),
+                                color = bg,
                                 fontFamily = MicroFiveFontFamily,
                                 fontSize = 11.sp,
                                 lineHeight = 10.sp
                             )
-                        } else {
+                        }
+                    } else {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
                             Box(
                                 modifier = Modifier
                                     .size(4.dp)
                                     .clip(CircleShape)
-                                    .background(if (linkFresh) white else Color.Transparent)
-                                    .border(1.dp, white, CircleShape)
+                                    .background(if (linkFresh) ink else bg)
+                                    .border(1.dp, ink, CircleShape)
                             )
                             val freshText = when {
                                 ageMin == null -> "no data"
@@ -439,7 +450,7 @@ fun WatchFaceHudCard(
                             }
                             Text(
                                 text = freshText,
-                                color = white,
+                                color = ink,
                                 fontFamily = MicroFiveFontFamily,
                                 fontSize = 11.sp,
                                 lineHeight = 10.sp
@@ -449,13 +460,13 @@ fun WatchFaceHudCard(
                 }
             }
 
-            // Right-side summary + controls
+            // Right-side Instinct 2 hardware legend + Bridge sync/ping controls
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = "3D World Avatars:\n🧑‍💻 Coord  🤖 Work  🏠 Comp\n🧙 Atlas  🦊 Vis   🌱 Grove\n⚡ Boost  👾 Front\nTap any avatar to focus",
+                    text = "Instinct 2 1-Bit Rules:\n• Filled circle = active\n• Thick ring = wait/ask\n• Thin ring = idle\n• Auto-rotates 1/min\n  (non-touchscreen)",
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.textPrimary,
                     fontFamily = FontFamily.Monospace,
@@ -490,15 +501,15 @@ fun WatchFaceHudCard(
 }
 
 @Composable
-private fun FaceMetricSlot(icon: ImageVector, value: String, tint: Color) {
+private fun MonoMetricSlot(icon: ImageVector, value: String, ink: Color) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(10.dp))
+        Icon(icon, contentDescription = null, tint = ink, modifier = Modifier.size(10.dp))
         Text(
             text = value,
-            color = tint,
+            color = ink,
             fontFamily = MicroFiveFontFamily,
             fontSize = 13.sp,
             lineHeight = 12.sp,
@@ -508,12 +519,95 @@ private fun FaceMetricSlot(icon: ImageVector, value: String, tint: Color) {
 }
 
 @Composable
-private fun AgentStateIcon(status: String, tint: Color) {
+private fun MonoStateIcon(status: String, ink: Color) {
     when (status.lowercase()) {
-        "run" -> Icon(Icons.Filled.PlayArrow, null, tint = tint, modifier = Modifier.size(10.dp))
-        "wait" -> Icon(Icons.Filled.Pause, null, tint = tint, modifier = Modifier.size(10.dp))
-        "err" -> Icon(Icons.Filled.ErrorOutline, null, tint = tint, modifier = Modifier.size(10.dp))
-        "done" -> Icon(Icons.Filled.Check, null, tint = tint, modifier = Modifier.size(10.dp))
-        else -> Text("—", color = tint, fontSize = 10.sp, lineHeight = 10.sp)
+        "run" -> Icon(Icons.Filled.PlayArrow, null, tint = ink, modifier = Modifier.size(10.dp))
+        "wait" -> Icon(Icons.Filled.Pause, null, tint = ink, modifier = Modifier.size(10.dp))
+        "err" -> Icon(Icons.Filled.Close, null, tint = ink, modifier = Modifier.size(10.dp))
+        "done" -> Icon(Icons.Filled.Check, null, tint = ink, modifier = Modifier.size(10.dp))
+        else -> Text("—", color = ink, fontSize = 10.sp, lineHeight = 10.sp)
+    }
+}
+
+/**
+ * Pure 1-bit geometric 3D-world archetype avatars (matching Citadel 3D / Commons 3D)
+ * drawn with crisp black/white primitives suitable for a 176x176 monochrome MIP screen.
+ */
+private fun DrawScope.drawMono3dAvatar(
+    agent: WatchAgentState,
+    color: Color,
+    isError: Boolean
+) {
+    val w = size.width
+    val h = size.height
+    val cx = w / 2f
+    val cy = h / 2f
+    if (isError) {
+        drawLine(color, Offset(w * 0.15f, h * 0.15f), Offset(w * 0.85f, h * 0.85f), strokeWidth = 2f)
+        drawLine(color, Offset(w * 0.85f, h * 0.15f), Offset(w * 0.15f, h * 0.85f), strokeWidth = 2f)
+        return
+    }
+    val key = agent.archetype.lowercase().ifBlank { agent.name.lowercase() }
+    when {
+        key == "engineer" || key.startsWith("coordinator") -> {
+            // Head + laptop bar
+            drawCircle(color, radius = w * 0.2f, center = Offset(cx, h * 0.28f))
+            drawRect(color, topLeft = Offset(w * 0.12f, h * 0.56f), size = Size(w * 0.76f, h * 0.34f), style = Stroke(1.6f))
+        }
+        key == "robot" || key.startsWith("worker") -> {
+            // Antenna + boxy robot head + 2 eyes
+            drawLine(color, Offset(cx, h * 0.06f), Offset(cx, h * 0.25f), strokeWidth = 1.5f)
+            drawRect(color, topLeft = Offset(w * 0.16f, h * 0.25f), size = Size(w * 0.68f, h * 0.62f), style = Stroke(1.6f))
+            drawCircle(color, radius = w * 0.08f, center = Offset(w * 0.36f, h * 0.5f))
+            drawCircle(color, radius = w * 0.08f, center = Offset(w * 0.64f, h * 0.5f))
+        }
+        key.contains("computer") || key == "hearth" -> {
+            // Hearth House
+            val roof = Path().apply {
+                moveTo(cx, h * 0.08f)
+                lineTo(w * 0.92f, h * 0.48f)
+                lineTo(w * 0.08f, h * 0.48f)
+                close()
+            }
+            drawPath(roof, color = color)
+            drawRect(color, topLeft = Offset(w * 0.2f, h * 0.48f), size = Size(w * 0.6f, h * 0.42f), style = Stroke(1.5f))
+        }
+        key == "hero" || key == "atlas" -> {
+            // Wizard hat + brim
+            val hat = Path().apply {
+                moveTo(cx, h * 0.08f)
+                lineTo(w * 0.82f, h * 0.62f)
+                lineTo(w * 0.18f, h * 0.62f)
+                close()
+            }
+            drawPath(hat, color = color, style = Stroke(1.6f))
+            drawLine(color, Offset(w * 0.08f, h * 0.62f), Offset(w * 0.92f, h * 0.62f), strokeWidth = 1.8f)
+            drawCircle(color, radius = w * 0.07f, center = Offset(w * 0.36f, h * 0.82f))
+            drawCircle(color, radius = w * 0.07f, center = Offset(w * 0.64f, h * 0.82f))
+        }
+        key == "mystic" || key == "grove" || key == "garden" -> {
+            // Sprout stem + twin leaves
+            drawLine(color, Offset(cx, h * 0.9f), Offset(cx, h * 0.32f), strokeWidth = 1.6f)
+            drawCircle(color, radius = w * 0.2f, center = Offset(w * 0.32f, h * 0.32f))
+            drawCircle(color, radius = w * 0.2f, center = Offset(w * 0.68f, h * 0.42f), style = Stroke(1.5f))
+        }
+        key == "cyber_synth" || key == "boost" -> {
+            // Lightning bolt
+            val bolt = Path().apply {
+                moveTo(cx + w * 0.12f, h * 0.06f)
+                lineTo(w * 0.18f, cy + h * 0.06f)
+                lineTo(cx, cy + h * 0.06f)
+                lineTo(cx - w * 0.12f, h * 0.94f)
+                lineTo(w * 0.82f, cy - h * 0.06f)
+                lineTo(cx, cy - h * 0.06f)
+                close()
+            }
+            drawPath(bolt, color = color)
+        }
+        else -> {
+            // Animal / Monster / Scholar concentric emblem
+            drawCircle(color, radius = w * 0.38f, center = Offset(cx, cy), style = Stroke(1.6f))
+            drawCircle(color, radius = w * 0.14f, center = Offset(cx, cy))
+        }
     }
 }
