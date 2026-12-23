@@ -12,6 +12,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.ai.AiBackendMode
 import com.example.ai.AiConfig
+import com.example.ai.AiStackConfig
 import com.example.ai.AiSuiteWorkspace
 import com.example.ai.AiThinkingDepth
 import com.example.ai.AntigravityAutonomyPolicy
@@ -26,6 +27,7 @@ import com.example.ai.ImageGenModelTier
 import com.example.ai.LlamaCppParams
 import com.example.ai.LocalApiProtocol
 import com.example.ai.NotebookCitationStyle
+import com.example.ai.StackTargetMode
 import com.example.ui.theme.TerminalThemeConfig
 import com.example.ui.theme.TerminalThemePreset
 import kotlinx.coroutines.flow.Flow
@@ -156,6 +158,22 @@ class LauncherPreferences(private val context: Context) {
         val LLAMA_CPP_GGUF_HINT = stringPreferencesKey("llama_cpp_gguf_hint")
         val LLAMA_CPP_FLAGS_JSON = stringPreferencesKey("llama_cpp_flags_json")
         val HUGGINGFACE_TOKEN = stringPreferencesKey("huggingface_token")
+
+        // Self-hosted AI Stack (Lodestone / StoneSage / Hearth / Grove) & Garmin WatchBridge
+        val STACK_HOST = stringPreferencesKey("stack_host")
+        val STACK_LODESTONE_PORT = intPreferencesKey("stack_lodestone_port")
+        val STACK_LODESTONE_KEY = stringPreferencesKey("stack_lodestone_key")
+        val STACK_LODESTONE_ROLE = stringPreferencesKey("stack_lodestone_role")
+        val STACK_STONESAGE_PORT = intPreferencesKey("stack_stonesage_port")
+        val STACK_STONESAGE_KEY = stringPreferencesKey("stack_stonesage_key")
+        val STACK_STONESAGE_AGENT = stringPreferencesKey("stack_stonesage_agent")
+        val STACK_TARGET_MODE = stringPreferencesKey("stack_target_mode")
+        val STACK_SESSION_ID = stringPreferencesKey("stack_session_id")
+        val STACK_INJECT_RAG = booleanPreferencesKey("stack_inject_rag")
+        val WATCH_BRIDGE_URL = stringPreferencesKey("watch_bridge_url")
+        val WATCH_BRIDGE_TOKEN = stringPreferencesKey("watch_bridge_token")
+        val WATCH_MIRROR_NOTIFS = booleanPreferencesKey("watch_mirror_notifs")
+        val WATCH_POLL_ENABLED = booleanPreferencesKey("watch_poll_enabled")
 
         // Contextual layout & view preferences
         val APP_GRID_COLUMNS = intPreferencesKey("app_grid_columns")
@@ -303,7 +321,24 @@ class LauncherPreferences(private val context: Context) {
                 fallbackTopP = (prefs[Keys.LLAMA_CPP_TOP_P] ?: 0.9f).coerceIn(0.05f, 1.0f),
                 fallbackRepeatPenalty = (prefs[Keys.LLAMA_CPP_REPEAT_PENALTY] ?: 1.1f).coerceIn(1.0f, 1.5f)
             ),
-            huggingFaceToken = prefs[Keys.HUGGINGFACE_TOKEN] ?: ""
+            huggingFaceToken = prefs[Keys.HUGGINGFACE_TOKEN] ?: "",
+            stackConfig = AiStackConfig(
+                host = prefs[Keys.STACK_HOST] ?: "",
+                lodestonePort = (prefs[Keys.STACK_LODESTONE_PORT] ?: 8000).coerceIn(1, 65535),
+                lodestoneApiKey = prefs[Keys.STACK_LODESTONE_KEY] ?: "",
+                lodestoneRole = prefs[Keys.STACK_LODESTONE_ROLE] ?: "coordinator",
+                stoneSagePort = (prefs[Keys.STACK_STONESAGE_PORT] ?: 8888).coerceIn(1, 65535),
+                stoneSageApiKey = prefs[Keys.STACK_STONESAGE_KEY] ?: "",
+                stoneSageAgentId = prefs[Keys.STACK_STONESAGE_AGENT] ?: "courage-computer",
+                targetMode = StackTargetMode.entries.firstOrNull { it.name == prefs[Keys.STACK_TARGET_MODE] }
+                    ?: StackTargetMode.STONESAGE_AGENT,
+                sessionId = prefs[Keys.STACK_SESSION_ID] ?: "",
+                injectRagIntoUserPrompt = prefs[Keys.STACK_INJECT_RAG] ?: true,
+                watchBridgeUrl = prefs[Keys.WATCH_BRIDGE_URL] ?: "",
+                watchBridgeToken = prefs[Keys.WATCH_BRIDGE_TOKEN] ?: "",
+                watchMirrorNotifications = prefs[Keys.WATCH_MIRROR_NOTIFS] ?: true,
+                watchPollEnabled = prefs[Keys.WATCH_POLL_ENABLED] ?: true
+            )
         )
     }
 
@@ -477,6 +512,26 @@ class LauncherPreferences(private val context: Context) {
             prefs[Keys.LLAMA_CPP_GGUF_HINT] = config.llamaCppGgufHint.trim()
             prefs[Keys.LLAMA_CPP_FLAGS_JSON] = config.llamaCppParams.toJsonString()
             prefs[Keys.HUGGINGFACE_TOKEN] = config.huggingFaceToken.trim()
+
+            val sc = config.stackConfig
+            prefs[Keys.STACK_HOST] = sc.host.trim()
+            prefs[Keys.STACK_LODESTONE_PORT] = sc.lodestonePort.coerceIn(1, 65535)
+            prefs[Keys.STACK_LODESTONE_KEY] = sc.lodestoneApiKey.trim()
+            prefs[Keys.STACK_LODESTONE_ROLE] = sc.lodestoneRole.trim().ifBlank { "coordinator" }
+            prefs[Keys.STACK_STONESAGE_PORT] = sc.stoneSagePort.coerceIn(1, 65535)
+            prefs[Keys.STACK_STONESAGE_KEY] = sc.stoneSageApiKey.trim()
+            prefs[Keys.STACK_STONESAGE_AGENT] = sc.stoneSageAgentId.trim().ifBlank { "courage-computer" }
+            prefs[Keys.STACK_TARGET_MODE] = sc.targetMode.name
+            if (sc.sessionId.isNotBlank()) {
+                prefs[Keys.STACK_SESSION_ID] = sc.sessionId.trim()
+            } else if (prefs[Keys.STACK_SESSION_ID].isNullOrBlank()) {
+                prefs[Keys.STACK_SESSION_ID] = "termhome-" + java.util.UUID.randomUUID().toString().take(8)
+            }
+            prefs[Keys.STACK_INJECT_RAG] = sc.injectRagIntoUserPrompt
+            prefs[Keys.WATCH_BRIDGE_URL] = sc.watchBridgeUrl.trim()
+            prefs[Keys.WATCH_BRIDGE_TOKEN] = sc.watchBridgeToken.trim()
+            prefs[Keys.WATCH_MIRROR_NOTIFS] = sc.watchMirrorNotifications
+            prefs[Keys.WATCH_POLL_ENABLED] = sc.watchPollEnabled
         }
     }
 

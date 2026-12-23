@@ -65,6 +65,8 @@ import com.example.ai.ImageAspectPreset
 import com.example.ai.ImageGenModelTier
 import com.example.ai.LocalApiProtocol
 import com.example.ai.NotebookCitationStyle
+import com.example.ai.AiStackSnapshot
+import com.example.ai.StackTargetMode
 import com.example.data.db.MountedDirEntity
 import com.example.domain.GitHubRepoSummary
 import com.example.ui.theme.LocalTerminalPalette
@@ -96,7 +98,14 @@ fun AiSuiteSettingsContent(
     onSelectAntigravitySafMount: (MountedDirEntity) -> Unit,
     onRequestMountFolder: () -> Unit,
     onClearNotebookSources: () -> Unit,
-    onClearAiChat: () -> Unit
+    onClearAiChat: () -> Unit,
+    stackSnapshot: AiStackSnapshot = AiStackSnapshot(),
+    stackStatusMessage: String? = null,
+    watchSyncStatus: String? = null,
+    onProbeStack: () -> Unit = {},
+    onSyncWatchNow: () -> Unit = {},
+    onSendWatchPing: () -> Unit = {},
+    onOpenCockpit: () -> Unit = {}
 ) {
     val palette = LocalTerminalPalette.current
     val cs = MaterialTheme.colorScheme
@@ -111,6 +120,7 @@ fun AiSuiteSettingsContent(
     HorizontalDivider(color = palette.border)
 
     val initialTab = when {
+        aiConfig.activeWorkspace == AiSuiteWorkspace.STACK -> 4
         aiConfig.mode == AiBackendMode.LOCAL_API -> 3
         aiConfig.activeWorkspace == AiSuiteWorkspace.NOTEBOOK_LM -> 1
         aiConfig.activeWorkspace == AiSuiteWorkspace.ANTIGRAVITY -> 2
@@ -118,16 +128,17 @@ fun AiSuiteSettingsContent(
     }
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab) }
 
-    // Suite Section Selector: GEMINI | NOTEBOOK | ANTIGRAVITY | LOCAL
+    // Suite Section Selector: GEMINI | NB-LM | AGENT | LOCAL | STACK
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         listOf(
-            0 to "GEMINI",
-            1 to "NB-LM",
-            2 to "AGENT",
-            3 to "LOCAL"
+            0 to "GEM",
+            1 to "NB",
+            2 to "AGT",
+            3 to "LOC",
+            4 to "STK"
         ).forEach { (idx, label) ->
             val selected = selectedTab == idx
             Box(
@@ -157,11 +168,11 @@ fun AiSuiteSettingsContent(
     SuiteSectionLabel("ACTIVE AI SUITE WORKSPACE")
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         AiSuiteWorkspace.entries.forEach { ws ->
             SuiteOptionChip(
-                label = ws.label,
+                label = ws.badge,
                 selected = aiConfig.activeWorkspace == ws,
                 testTag = "ctx_suite_ws_${ws.name.lowercase()}",
                 onClick = { onUpdateAiConfig(aiConfig.copy(activeWorkspace = ws)) },
@@ -199,7 +210,7 @@ fun AiSuiteSettingsContent(
             onRequestMountFolder = onRequestMountFolder
         )
 
-        else -> LocalApiSettingsTab(
+        3 -> LocalApiSettingsTab(
             aiConfig = aiConfig,
             localTestStatus = localTestStatus,
             localDiscoveredModels = localDiscoveredModels,
@@ -210,6 +221,18 @@ fun AiSuiteSettingsContent(
             onTestLocalAi = onTestLocalAi,
             onPickGgufModel = onPickGgufModel,
             onOpenHuggingFacePortal = onOpenHuggingFacePortal
+        )
+
+        else -> AiStackSettingsTab(
+            aiConfig = aiConfig,
+            stackSnapshot = stackSnapshot,
+            stackStatusMessage = stackStatusMessage,
+            watchSyncStatus = watchSyncStatus,
+            onUpdateAiConfig = onUpdateAiConfig,
+            onProbeStack = onProbeStack,
+            onSyncWatchNow = onSyncWatchNow,
+            onSendWatchPing = onSendWatchPing,
+            onOpenCockpit = onOpenCockpit
         )
     }
 
@@ -1428,6 +1451,254 @@ private fun LocalApiSettingsTab(
         ) {
             Text("USE LOCAL", maxLines = 1)
         }
+    }
+}
+
+@Composable
+private fun AiStackSettingsTab(
+    aiConfig: AiConfig,
+    stackSnapshot: AiStackSnapshot,
+    stackStatusMessage: String?,
+    watchSyncStatus: String?,
+    onUpdateAiConfig: (AiConfig) -> Unit,
+    onProbeStack: () -> Unit,
+    onSyncWatchNow: () -> Unit,
+    onSendWatchPing: () -> Unit,
+    onOpenCockpit: () -> Unit
+) {
+    val palette = LocalTerminalPalette.current
+    val cs = MaterialTheme.colorScheme
+    val sc = aiConfig.stackConfig
+
+    var hostDraft by remember(sc.host) { mutableStateOf(sc.host) }
+    var lsPortDraft by remember(sc.lodestonePort) { mutableStateOf(sc.lodestonePort.toString()) }
+    var lsKeyDraft by remember(sc.lodestoneApiKey) { mutableStateOf(sc.lodestoneApiKey) }
+    var lsRoleDraft by remember(sc.lodestoneRole) { mutableStateOf(sc.lodestoneRole) }
+    var ssPortDraft by remember(sc.stoneSagePort) { mutableStateOf(sc.stoneSagePort.toString()) }
+    var ssKeyDraft by remember(sc.stoneSageApiKey) { mutableStateOf(sc.stoneSageApiKey) }
+    var ssAgentDraft by remember(sc.stoneSageAgentId) { mutableStateOf(sc.stoneSageAgentId) }
+    var watchUrlDraft by remember(sc.watchBridgeUrl) { mutableStateOf(sc.watchBridgeUrl) }
+    var watchTokenDraft by remember(sc.watchBridgeToken) { mutableStateOf(sc.watchBridgeToken) }
+
+    fun saveStackDrafts(targetMode: StackTargetMode = sc.targetMode) {
+        onUpdateAiConfig(
+            aiConfig.copy(
+                stackConfig = sc.copy(
+                    host = hostDraft.trim(),
+                    lodestonePort = lsPortDraft.toIntOrNull()?.coerceIn(1, 65535) ?: 8000,
+                    lodestoneApiKey = lsKeyDraft.trim(),
+                    lodestoneRole = lsRoleDraft.trim().ifBlank { "coordinator" },
+                    stoneSagePort = ssPortDraft.toIntOrNull()?.coerceIn(1, 65535) ?: 8888,
+                    stoneSageApiKey = ssKeyDraft.trim(),
+                    stoneSageAgentId = ssAgentDraft.trim().ifBlank { "courage-computer" },
+                    targetMode = targetMode,
+                    watchBridgeUrl = watchUrlDraft.trim(),
+                    watchBridgeToken = watchTokenDraft.trim()
+                )
+            )
+        )
+    }
+
+    SuiteSectionLabel("SELF-HOSTED AI STACK (TAILSCALE / LAN)")
+    Text(
+        text = "Connect directly to Lodestone (:8000), StoneSage + Hearth/Grove (:8888), and your Garmin Instinct 2 WatchBridge over Tailscale.",
+        style = MaterialTheme.typography.bodySmall,
+        color = palette.textMuted
+    )
+
+    OutlinedTextField(
+        value = hostDraft,
+        onValueChange = { hostDraft = it },
+        label = { Text("Tailscale IP / MagicDNS Host (e.g. 100.x.y.z)") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth()
+    )
+
+    SuiteSectionLabel("CHAT TARGET MODE")
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        StackTargetMode.entries.forEach { mode ->
+            SuiteOptionChip(
+                label = mode.label,
+                selected = sc.targetMode == mode,
+                testTag = "stack_mode_${mode.name.lowercase()}",
+                onClick = { saveStackDrafts(mode) },
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+
+    SuiteSectionLabel("LODESTONE GATEWAY (LAYER 0)")
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        OutlinedTextField(
+            value = lsPortDraft,
+            onValueChange = { lsPortDraft = it.filter { ch -> ch.isDigit() } },
+            label = { Text("Port") },
+            singleLine = true,
+            modifier = Modifier.weight(0.35f)
+        )
+        OutlinedTextField(
+            value = lsRoleDraft,
+            onValueChange = { lsRoleDraft = it },
+            label = { Text("Role (coordinator/worker/vision)") },
+            singleLine = true,
+            modifier = Modifier.weight(0.65f)
+        )
+    }
+    OutlinedTextField(
+        value = lsKeyDraft,
+        onValueChange = { lsKeyDraft = it },
+        label = { Text("LODESTONE_API_KEY (Bearer)") },
+        visualTransformation = PasswordVisualTransformation(),
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth()
+    )
+
+    SuiteSectionLabel("STONESAGE + HEARTH / GROVE (LAYERS 1–2)")
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        OutlinedTextField(
+            value = ssPortDraft,
+            onValueChange = { ssPortDraft = it.filter { ch -> ch.isDigit() } },
+            label = { Text("Port") },
+            singleLine = true,
+            modifier = Modifier.weight(0.35f)
+        )
+        OutlinedTextField(
+            value = ssAgentDraft,
+            onValueChange = { ssAgentDraft = it },
+            label = { Text("Agent ID (courage-computer)") },
+            singleLine = true,
+            modifier = Modifier.weight(0.65f)
+        )
+    }
+    OutlinedTextField(
+        value = ssKeyDraft,
+        onValueChange = { ssKeyDraft = it },
+        label = { Text("STONESAGE_API_KEY (Bearer)") },
+        visualTransformation = PasswordVisualTransformation(),
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth()
+    )
+
+    SuiteToggleRow(
+        title = "Inject Shared RAG into StoneSage user prompt",
+        subtitle = "StoneSage strips system messages to preserve agent souls; attach phone RAG excerpts to the user turn instead.",
+        checked = sc.injectRagIntoUserPrompt,
+        onCheckedChange = {
+            onUpdateAiConfig(aiConfig.copy(stackConfig = sc.copy(injectRagIntoUserPrompt = it)))
+        }
+    )
+
+    HorizontalDivider(color = palette.border)
+    SuiteSectionLabel("GARMIN WATCH BRIDGE & REAL-TIME ALERTS")
+    OutlinedTextField(
+        value = watchUrlDraft,
+        onValueChange = { watchUrlDraft = it },
+        label = { Text("WatchBridge URL (e.g. http://100.x.y.z:8765)") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth()
+    )
+    OutlinedTextField(
+        value = watchTokenDraft,
+        onValueChange = { watchTokenDraft = it },
+        label = { Text("WatchBridge Bearer Token") },
+        visualTransformation = PasswordVisualTransformation(),
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth()
+    )
+
+    SuiteToggleRow(
+        title = "Mirror real-time alerts to Watch",
+        subtitle = "Emit condensed high-priority Android notifications (mirrored to Garmin Connect / Wear OS).",
+        checked = sc.watchMirrorNotifications,
+        onCheckedChange = {
+            onUpdateAiConfig(aiConfig.copy(stackConfig = sc.copy(watchMirrorNotifications = it)))
+        }
+    )
+    SuiteToggleRow(
+        title = "Background Stack & WatchFace polling",
+        subtitle = "Keep live active-agent count, tps, and Telemetry HUD badge synced every 30s.",
+        checked = sc.watchPollEnabled,
+        onCheckedChange = {
+            onUpdateAiConfig(aiConfig.copy(stackConfig = sc.copy(watchPollEnabled = it)))
+        }
+    )
+
+    WatchFaceHudCard(
+        snapshot = stackSnapshot,
+        watchSyncStatus = watchSyncStatus,
+        onSyncWatchNow = {
+            saveStackDrafts()
+            onSyncWatchNow()
+        },
+        onSendTestAlert = {
+            saveStackDrafts()
+            onSendWatchPing()
+        }
+    )
+
+    if (!stackStatusMessage.isNullOrBlank()) {
+        Text(
+            text = stackStatusMessage,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (stackStatusMessage.startsWith("OK")) cs.primary else palette.warning
+        )
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        OutlinedButton(
+            onClick = {
+                saveStackDrafts()
+                onProbeStack()
+            },
+            modifier = Modifier.weight(1f)
+        ) {
+            Text("PROBE STACK", maxLines = 1)
+        }
+        Button(
+            onClick = {
+                saveStackDrafts()
+                onUpdateAiConfig(
+                    aiConfig.copy(
+                        activeWorkspace = AiSuiteWorkspace.STACK,
+                        stackConfig = sc.copy(
+                            host = hostDraft.trim(),
+                            lodestonePort = lsPortDraft.toIntOrNull()?.coerceIn(1, 65535) ?: 8000,
+                            lodestoneApiKey = lsKeyDraft.trim(),
+                            lodestoneRole = lsRoleDraft.trim().ifBlank { "coordinator" },
+                            stoneSagePort = ssPortDraft.toIntOrNull()?.coerceIn(1, 65535) ?: 8888,
+                            stoneSageApiKey = ssKeyDraft.trim(),
+                            stoneSageAgentId = ssAgentDraft.trim().ifBlank { "courage-computer" },
+                            watchBridgeUrl = watchUrlDraft.trim(),
+                            watchBridgeToken = watchTokenDraft.trim()
+                        )
+                    )
+                )
+            },
+            modifier = Modifier.weight(1f)
+        ) {
+            Text("SAVE & USE", maxLines = 1)
+        }
+    }
+    OutlinedButton(
+        onClick = {
+            saveStackDrafts()
+            onOpenCockpit()
+        },
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Text("OPEN STONESAGE COCKPIT IN BROWSER")
     }
 }
 

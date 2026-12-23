@@ -146,7 +146,14 @@ fun ContextualSettingsSheet(
     onSelectAntigravitySafMount: (MountedDirEntity) -> Unit,
     onClearNotebookSources: () -> Unit,
     onClearAiChat: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    stackSnapshot: com.example.ai.AiStackSnapshot = com.example.ai.AiStackSnapshot(),
+    stackStatusMessage: String? = null,
+    watchSyncStatus: String? = null,
+    onProbeStack: () -> Unit = {},
+    onSyncWatchNow: () -> Unit = {},
+    onSendWatchPing: () -> Unit = {},
+    onOpenCockpit: () -> Unit = {}
 ) {
     val palette = LocalTerminalPalette.current
     val cs = MaterialTheme.colorScheme
@@ -313,6 +320,16 @@ fun ContextualSettingsSheet(
                     onClearAiChat = {
                         onClearAiChat()
                         onDismiss()
+                    },
+                    stackSnapshot = stackSnapshot,
+                    stackStatusMessage = stackStatusMessage,
+                    watchSyncStatus = watchSyncStatus,
+                    onProbeStack = onProbeStack,
+                    onSyncWatchNow = onSyncWatchNow,
+                    onSendWatchPing = onSendWatchPing,
+                    onOpenCockpit = {
+                        onDismiss()
+                        onOpenCockpit()
                     }
                 )
             }
