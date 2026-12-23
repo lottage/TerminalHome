@@ -27,10 +27,50 @@ enum class StackTargetMode(val label: String, val badge: String) {
 
 data class WatchAgentState(
     val name: String,
-    val status: String, // "run" | "wait" | "err" | "idle"
+    val status: String, // "run" | "wait" | "err" | "done" | "idle"
     val detail: String = "",
-    val progress: Int? = null
-)
+    val progress: Int? = null,
+    val archetype: String = "", // Citadel3D/Commons3D: engineer | robot | animal | hero | monster | cyber_synth | mystic | scholar
+    val avatarEmoji: String = ""
+) {
+    fun shortName(): String = when (name.lowercase()) {
+        "coordinator", "coordinator-alpha" -> "CRD"
+        "worker", "worker-beta" -> "WRK"
+        "worker-gamma" -> "GAM"
+        "computer", "courage-computer", "hearth" -> "CMP"
+        "atlas" -> "ATL"
+        "vision" -> "VIS"
+        "boost" -> "BST"
+        "frontier" -> "FRT"
+        "grove", "garden" -> "GRV"
+        else -> name.take(4).uppercase()
+    }
+
+    fun resolvedAvatarEmoji(): String {
+        if (avatarEmoji.isNotBlank()) return avatarEmoji
+        return when (archetype.lowercase()) {
+            "robot" -> "🤖"
+            "animal" -> "🦊"
+            "hero" -> "🧙"
+            "monster" -> "👾"
+            "cyber_synth" -> "⚡"
+            "engineer" -> "🧑‍💻"
+            "mystic" -> "🌱"
+            "scholar" -> "🦉"
+            else -> when (name.lowercase()) {
+                "coordinator", "coordinator-alpha" -> "🧑‍💻"
+                "worker", "worker-beta", "worker-gamma" -> "🤖"
+                "computer", "courage-computer", "hearth" -> "🏠"
+                "atlas" -> "🧙"
+                "vision" -> "🦊"
+                "boost" -> "⚡"
+                "frontier" -> "👾"
+                "grove", "garden" -> "🌱"
+                else -> "🦉"
+            }
+        }
+    }
+}
 
 data class AiStackConfig(
     val host: String = "",

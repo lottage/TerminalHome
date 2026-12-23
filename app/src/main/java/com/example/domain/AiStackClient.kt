@@ -139,18 +139,21 @@ class AiStackClient {
                     roster += WatchAgentState(
                         name = "coordinator",
                         status = upstreamStatus("coordinator", "coordinator" in lsModels),
-                        detail = lsModels.firstOrNull { it != "coordinator" && it != "worker" && it != "vision" }.orEmpty()
+                        detail = lsModels.firstOrNull { it != "coordinator" && it != "worker" && it != "vision" }.orEmpty(),
+                        archetype = "engineer"
                     )
                     if ("worker" in lsModels || upstreams?.has("worker") == true) {
                         roster += WatchAgentState(
                             name = "worker",
-                            status = upstreamStatus("worker", "worker" in lsModels)
+                            status = upstreamStatus("worker", "worker" in lsModels),
+                            archetype = "robot"
                         )
                     }
                     if ("vision" in lsModels || upstreams?.has("vision") == true) {
                         roster += WatchAgentState(
                             name = "vision",
-                            status = upstreamStatus("vision", "vision" in lsModels)
+                            status = upstreamStatus("vision", "vision" in lsModels),
+                            archetype = "animal"
                         )
                     }
                 }
@@ -163,15 +166,29 @@ class AiStackClient {
                     roster += WatchAgentState(
                         name = "computer",
                         status = computerStatus,
-                        detail = if (pendingApprovals > 0) "$pendingApprovals ask" else "ready"
+                        detail = if (pendingApprovals > 0) "$pendingApprovals ask" else "ready",
+                        avatarEmoji = "🏠"
                     )
+                    // Include additional StoneSage agents (e.g. atlas, imported souls) dynamically
+                    ssAgents
+                        .filterNot { it.equals("courage-computer", ignoreCase = true) || it.equals("computer", ignoreCase = true) }
+                        .take(3)
+                        .forEach { agentId ->
+                            val arch = if (agentId.equals("atlas", ignoreCase = true)) "hero" else "scholar"
+                            roster += WatchAgentState(
+                                name = agentId,
+                                status = "idle",
+                                archetype = arch
+                            )
+                        }
                 }
 
                 if (boost != null) {
                     val boostActive = boost.optBoolean("active", false) || boost.optBoolean("enabled", false)
                     roster += WatchAgentState(
                         name = "boost",
-                        status = if (boostActive) "run" else "idle"
+                        status = if (boostActive) "run" else "idle",
+                        archetype = "cyber_synth"
                     )
                 }
 
@@ -181,7 +198,8 @@ class AiStackClient {
                         !grove?.optString("session_id", "").isNullOrBlank()
                     roster += WatchAgentState(
                         name = "grove",
-                        status = if (running) "run" else if (grove != null) "idle" else "err"
+                        status = if (running) "run" else if (grove != null) "idle" else "err",
+                        archetype = "mystic"
                     )
                 }
 

@@ -290,83 +290,122 @@ fun WatchFaceHudCard(
 
                     Spacer(Modifier.height(4.dp))
 
-                    // Horizontal Divider (w * 0.08 .. w * 0.92)
-                    Canvas(
-                        modifier = Modifier
-                            .fillMaxWidth(0.84f)
-                            .height(1.dp)
+                    // Horizontal Divider (w * 0.08 .. w * 0.92) + inline active count pill
+                    Row(
+                        modifier = Modifier.fillMaxWidth(0.86f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        drawLine(white, Offset(0f, 0f), Offset(size.width, 0f), strokeWidth = 1.5f)
+                        Canvas(modifier = Modifier.weight(1f).height(1.dp)) {
+                            drawLine(white, Offset(0f, 0f), Offset(size.width, 0f), strokeWidth = 1.5f)
+                        }
+                        Text(
+                            text = if (activeCount > 0) "$activeCount/${agents.size} ACT" else "IDLE",
+                            color = if (activeCount > 0) white else dim,
+                            fontFamily = MicroFiveFontFamily,
+                            fontSize = 11.sp,
+                            lineHeight = 10.sp
+                        )
+                        Canvas(modifier = Modifier.weight(1f).height(1.dp)) {
+                            drawLine(white, Offset(0f, 0f), Offset(size.width, 0f), strokeWidth = 1.5f)
+                        }
                     }
 
-                    Spacer(Modifier.height(5.dp))
+                    Spacer(Modifier.height(3.dp))
 
-                    // Lower Half: Dynamic Circled Robot-Head Roster (scales dynamically with agent count)
+                    // Lower Half: Dynamic 3D-World Avatar Roster (distinct emoji per archetype + nano name)
                     val displayRoster = if (agents.isNotEmpty()) agents else listOf(
-                        WatchAgentState("coordinator", "idle"),
-                        WatchAgentState("worker", "idle"),
-                        WatchAgentState("computer", "idle")
+                        WatchAgentState("coordinator", "run", archetype = "engineer"),
+                        WatchAgentState("worker", "idle", archetype = "robot"),
+                        WatchAgentState("computer", "wait", avatarEmoji = "🏠"),
+                        WatchAgentState("atlas", "idle", archetype = "hero"),
+                        WatchAgentState("grove", "run", archetype = "mystic")
                     )
+                    val count = displayRoster.size
                     val glyphDiameter = when {
-                        displayRoster.size <= 4 -> 22.dp
-                        displayRoster.size <= 6 -> 18.dp
-                        else -> 15.dp
+                        count <= 3 -> 24.dp
+                        count <= 5 -> 20.dp
+                        else -> 16.dp
                     }
-                    val iconInnerSize = when {
-                        displayRoster.size <= 4 -> 13.dp
-                        displayRoster.size <= 6 -> 11.dp
-                        else -> 9.dp
+                    val emojiSize = when {
+                        count <= 3 -> 12.sp
+                        count <= 5 -> 10.sp
+                        else -> 8.5.sp
                     }
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(if (displayRoster.size <= 4) 5.dp else 3.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        horizontalArrangement = Arrangement.spacedBy(if (count <= 4) 5.dp else 3.dp),
+                        verticalAlignment = Alignment.Top
                     ) {
-                        displayRoster.take(8).forEach { agent ->
-                            val isRunning = agent.status != "idle"
-                            Box(
-                                modifier = Modifier
-                                    .size(glyphDiameter)
-                                    .clip(CircleShape)
-                                    .border(1.dp, white, CircleShape),
-                                contentAlignment = Alignment.Center
+                        displayRoster.take(7).forEachIndexed { idx, agent ->
+                            val isActive = agent.status == "run" || agent.status == "wait"
+                            val isWait = agent.status == "wait"
+                            val isErr = agent.status == "err"
+                            val isFocused = idx == safeFocusIdx
+                            val ringColor = when {
+                                isWait -> Color(0xFFFFB74D)
+                                isErr -> Color(0xFFFF6B6B)
+                                isActive -> white
+                                else -> dim
+                            }
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.clickable { focusedIndex = idx }
                             ) {
-                                Icon(
-                                    imageVector = if (isRunning) Icons.Filled.SmartToy else Icons.Outlined.SmartToy,
-                                    contentDescription = agent.name,
-                                    tint = if (isRunning) white else dim,
-                                    modifier = Modifier.size(iconInnerSize)
+                                Box(
+                                    modifier = Modifier
+                                        .size(glyphDiameter)
+                                        .clip(CircleShape)
+                                        .background(if (isActive) ringColor.copy(alpha = 0.22f) else Color.Transparent)
+                                        .border(if (isFocused) 1.5.dp else 1.dp, ringColor, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = agent.resolvedAvatarEmoji(),
+                                        fontSize = emojiSize,
+                                        lineHeight = emojiSize,
+                                        color = if (isActive) white else dim
+                                    )
+                                }
+                                Text(
+                                    text = agent.shortName(),
+                                    color = if (isActive || isFocused) white else dim,
+                                    fontFamily = MicroFiveFontFamily,
+                                    fontSize = 10.sp,
+                                    lineHeight = 9.sp,
+                                    maxLines = 1
                                 )
                             }
                         }
                     }
 
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(2.dp))
 
-                    // Focused Agent Line: State Glyph + Name (idx/total) + optional progress + Freshness / N ASK
-                    if (focusedAgent == null) {
+                    // Focused Agent Line: Avatar + State Glyph + Name (idx/total)
+                    val shownFocus = focusedAgent ?: displayRoster.getOrNull(safeFocusIdx)
+                    if (shownFocus == null) {
                         Text(
                             text = if (snapshot.isReachable) "IDLE" else "NO LINK",
                             color = white,
                             fontFamily = MicroFiveFontFamily,
-                            fontSize = 13.sp,
-                            lineHeight = 12.sp
+                            fontSize = 12.sp,
+                            lineHeight = 11.sp
                         )
                     } else {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            AgentStateIcon(focusedAgent.status, white)
+                            AgentStateIcon(shownFocus.status, white)
                             val label = buildString {
-                                append(focusedAgent.name.take(10).uppercase())
-                                if (agents.size > 1) append(" ${safeFocusIdx + 1}/${agents.size}")
+                                append(shownFocus.name.take(10).uppercase())
+                                if (displayRoster.size > 1) append(" ${safeFocusIdx + 1}/${displayRoster.size}")
                             }
                             Text(
                                 text = label,
                                 color = white,
                                 fontFamily = MicroFiveFontFamily,
-                                fontSize = 13.sp,
-                                lineHeight = 12.sp,
+                                fontSize = 12.sp,
+                                lineHeight = 11.sp,
                                 maxLines = 1
                             )
                         }
@@ -380,15 +419,15 @@ fun WatchFaceHudCard(
                         if (snapshot.pendingApprovals > 0) {
                             Text(
                                 text = "${snapshot.pendingApprovals} ASK",
-                                color = white,
+                                color = Color(0xFFFFB74D),
                                 fontFamily = MicroFiveFontFamily,
-                                fontSize = 12.sp,
-                                lineHeight = 11.sp
+                                fontSize = 11.sp,
+                                lineHeight = 10.sp
                             )
                         } else {
                             Box(
                                 modifier = Modifier
-                                    .size(5.dp)
+                                    .size(4.dp)
                                     .clip(CircleShape)
                                     .background(if (linkFresh) white else Color.Transparent)
                                     .border(1.dp, white, CircleShape)
@@ -402,8 +441,8 @@ fun WatchFaceHudCard(
                                 text = freshText,
                                 color = white,
                                 fontFamily = MicroFiveFontFamily,
-                                fontSize = 12.sp,
-                                lineHeight = 11.sp
+                                fontSize = 11.sp,
+                                lineHeight = 10.sp
                             )
                         }
                     }
@@ -416,7 +455,7 @@ fun WatchFaceHudCard(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Text(
-                    text = "StoneSage Face:\n• Micro 5 nano font\n• Filled robot = active\n• Outline robot = idle\n• Tap face to cycle agent",
+                    text = "3D World Avatars:\n🧑‍💻 Coord  🤖 Work  🏠 Comp\n🧙 Atlas  🦊 Vis   🌱 Grove\n⚡ Boost  👾 Front\nTap any avatar to focus",
                     style = MaterialTheme.typography.labelSmall,
                     color = palette.textPrimary,
                     fontFamily = FontFamily.Monospace,
