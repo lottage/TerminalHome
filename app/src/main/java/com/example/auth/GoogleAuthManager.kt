@@ -33,12 +33,17 @@ tailrec fun Context?.findActivity(): Activity? = when (this) {
 
 object GoogleAuthManager {
 
+    private fun resolveDefaultWebClientId(context: Context): String? {
+        val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+        if (resId == 0) return null
+        return runCatching { context.getString(resId) }.getOrNull()?.takeIf { it.isNotBlank() }
+    }
+
     suspend fun attemptAutoSignIn(context: Context): FirebaseUser? {
         val existing = Firebase.auth.currentUser
         if (existing != null) return existing
         val activity = context.findActivity() ?: return null
-        val webClientId = runCatching { context.getString(R.string.default_web_client_id) }.getOrNull()
-        if (webClientId.isNullOrBlank()) return null
+        val webClientId = resolveDefaultWebClientId(context) ?: return null
 
         val credentialManager = CredentialManager.create(activity)
         val googleIdOption = GetGoogleIdOption.Builder()
@@ -80,7 +85,7 @@ object GoogleAuthManager {
     suspend fun signInWithGoogleInteractive(context: Context): Result<FirebaseUser> {
         val activity = context.findActivity()
             ?: return Result.failure(IllegalStateException("Unable to resolve host Activity for Google Sign-In."))
-        val webClientId = runCatching { context.getString(R.string.default_web_client_id) }.getOrNull()
+        val webClientId = resolveDefaultWebClientId(context)
         if (webClientId.isNullOrBlank()) {
             return Result.failure(IllegalStateException("Google Sign-In client ID is not configured."))
         }

@@ -11,6 +11,8 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.ai.AiStackConfig
 import com.example.ai.AiStackSnapshot
+import com.example.ai.GroveApprovalItem
+import com.example.ai.GroveApprovalKind
 import com.example.ai.WatchAgentState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -190,25 +192,49 @@ class WatchBridgeClient(private val context: Context) {
     }
 
     /**
-     * Push dynamic agent roster status (`k: "st"`) and condensed metrics (`k: "use"`) to the watchface.
+     * Mirror a newly arrived Grove Tool Request or Generation-3 Reproduction Proposal
+     * as a condensed high-priority Android notification (wearable-mirrored to wrist).
+     */
+    fun mirrorGroveApprovalNotification(
+        config: AiStackConfig,
+        item: GroveApprovalItem
+    ): Boolean {
+        if (!config.watchMirrorNotifications) return false
+        val title = when (item.kind) {
+            GroveApprovalKind.TOOL_REQUEST -> "? TOOL [${item.authorOrParents.take(16)}]"
+            GroveApprovalKind.OFFSPRING -> "🧬 LINEAGE [${item.authorOrParents.take(16)}]"
+        }
+        val optsHint = if (item.options.isNotEmpty()) " (${item.options.joinToString(" / ")})" else ""
+        val body = "${item.title}: ${item.summary}".take(110) + optsHint.take(70)
+        val notifOffset = (item.id.hashCode() and 0x7FFF) % 500
+        return postCondensedAndroidNotification(
+            title = title,
+            body = body,
+            notifId = NOTIF_ID_BASE + 20 + notifOffset
+        )
+    }
+
+    /**
+     * Push dynamic agent roster status (`k: "st"`, `src: "termhome"`) and condensed metrics (`k: "use"`) to the watchface.
      */
     suspend fun syncWatchFace(
         config: AiStackConfig,
         snapshot: AiStackSnapshot
     ): Result<String> = withContext(Dispatchers.IO) {
         val agentsArr = JSONArray()
-        snapshot.agents.forEach { agent ->
+        snapshot.agents.take(18).forEach { agent ->
             agentsArr.put(
                 JSONObject().apply {
-                    put("p", agent.name)
+                    put("p", agent.name.take(14))
                     put("s", agent.status)
-                    if (agent.detail.isNotBlank()) put("t", agent.detail.take(24))
+                    if (agent.archetype.isNotBlank()) put("ar", agent.archetype.take(10))
                     agent.progress?.let { put("pr", it.coerceIn(0, 100)) }
                 }
             )
         }
         val stPayload = JSONObject().apply {
             put("k", "st")
+            put("src", "termhome")
             put("a", agentsArr)
         }
 

@@ -23,6 +23,7 @@ import com.example.ai.AntigravityTarget
 import com.example.ai.ChatMessage
 import com.example.ai.ChatRole
 import com.example.ai.DownloadedGgufModel
+import com.example.ai.GroveApprovalItem
 import com.example.ai.HfDownloadProgress
 import com.example.ai.HfGgufFile
 import com.example.ai.HfModelSummary
@@ -132,6 +133,7 @@ sealed interface LauncherEvent {
     data object RequestPickWallpaper : LauncherEvent
     data object OpenThemeSheet : LauncherEvent
     data object OpenHuggingFacePortal : LauncherEvent
+    data object OpenGroveAgentsSheet : LauncherEvent
     data class SwitchPage(val pageIndex: Int) : LauncherEvent // 0=WEB, 1=CLI, 2=CHAT
     data class OpenAppDrawer(val showFilesTab: Boolean = false) : LauncherEvent
     data class ShowToast(val message: String) : LauncherEvent
@@ -164,6 +166,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     val watchSyncStatus: StateFlow<String?> = _watchSyncStatus.asStateFlow()
 
     private var stackPollJob: Job? = null
+    private val seenGroveApprovalIds = mutableSetOf<String>()
 
     private val _googleAccount = MutableStateFlow(GoogleAccountState())
     val googleAccount: StateFlow<GoogleAccountState> = _googleAccount.asStateFlow()
@@ -3022,6 +3025,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     // --- AI Stack (Lodestone / StoneSage / Hearth / Grove) & Garmin WatchBridge ---
 
+    private fun notifyUnseenGroveApprovals(sc: AiStackConfig, snap: AiStackSnapshot) {
+        snap.groveApprovals.forEach { item ->
+            if (seenGroveApprovalIds.add(item.id)) {
+                watchBridgeClient.mirrorGroveApprovalNotification(sc, item)
+            }
+        }
+    }
+
     private fun startStackWatchPoller() {
         stackPollJob?.cancel()
         stackPollJob = viewModelScope.launch {
@@ -3032,6 +3043,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     aiStackClient.probeStack(sc).onSuccess { snap ->
                         _stackSnapshot.value = snap
                         _stackStatusMessage.value = snap.summary
+                        notifyUnseenGroveApprovals(sc, snap)
                         watchBridgeClient.syncWatchFace(sc, snap).onSuccess { msg ->
                             _watchSyncStatus.value = msg
                         }
@@ -3054,6 +3066,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 .onSuccess { snap ->
                     _stackSnapshot.value = snap
                     _stackStatusMessage.value = "OK: ${snap.summary}"
+                    notifyUnseenGroveApprovals(sc, snap)
                     if (syncWatch) {
                         watchBridgeClient.syncWatchFace(sc, snap)
                             .onSuccess { _watchSyncStatus.value = it }
@@ -3062,6 +3075,44 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 }
                 .onFailure { err ->
                     _stackStatusMessage.value = "Probe failed: ${err.localizedMessage ?: "unreachable"}"
+                }
+        }
+    }
+
+    fun decideGroveApproval(item: GroveApprovalItem, optionLabel: String) {
+        val sc = aiConfig.value.stackConfig
+        viewModelScope.launch {
+            aiStackClient.decideGroveApproval(sc, item, optionLabel)
+                .onSuccess { msg ->
+                    if (item.watchId.isNotBlank()) {
+                        watchBridgeClient.resolve(sc, item.watchId)
+                    }
+                    _events.tryEmit(LauncherEvent.ShowToast(msg))
+                    appendLine(msg, TerminalLineKind.SUCCESS, "GROVE")
+                    probeAiStack(syncWatch = true)
+                }
+                .onFailure { err ->
+                    val errMsg = err.localizedMessage ?: "Decision failed"
+                    _events.tryEmit(LauncherEvent.ShowToast(errMsg))
+                    appendLine("grove decision error: $errMsg", TerminalLineKind.ERROR, "GROVE")
+                }
+        }
+    }
+
+    fun runGroveResidentAction(residentId: String, residentName: String, actionOp: String) {
+        val sc = aiConfig.value.stackConfig
+        viewModelScope.launch {
+            _events.tryEmit(LauncherEvent.ShowToast("Sending '$actionOp' to $residentName..."))
+            aiStackClient.triggerGroveResidentAction(sc, residentId, actionOp)
+                .onSuccess { msg ->
+                    _events.tryEmit(LauncherEvent.ShowToast(msg))
+                    appendLine(msg, TerminalLineKind.SUCCESS, "GROVE")
+                    probeAiStack(syncWatch = true)
+                }
+                .onFailure { err ->
+                    val errMsg = err.localizedMessage ?: "Action failed"
+                    _events.tryEmit(LauncherEvent.ShowToast(errMsg))
+                    appendLine("grove action error: $errMsg", TerminalLineKind.ERROR, "GROVE")
                 }
         }
     }
@@ -3231,7 +3282,40 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             appendLine("AI Stack host not set. Configure Tailscale IP in Settings -> STACK.", TerminalLineKind.WARNING, "GROVE")
             return
         }
-        val path = if (arg.trim().lowercase() == "status") "/api/garden/worker/status" else "/api/garden/board"
+        val sub = arg.trim().lowercase()
+        if (sub.isEmpty() || sub == "souls" || sub == "agents" || sub == "open") {
+            probeAiStack(syncWatch = false)
+            _events.tryEmit(LauncherEvent.OpenGroveAgentsSheet)
+            appendLine("Opening Grove Souls & Approvals inspector...", TerminalLineKind.ACCENT, "GROVE")
+            return
+        }
+        if (sub == "asks" || sub == "approvals") {
+            viewModelScope.launch {
+                aiStackClient.probeStack(sc).onSuccess { snap ->
+                    _stackSnapshot.value = snap
+                    if (snap.groveApprovals.isEmpty()) {
+                        appendLine("No pending Grove tool requests or Gen-3 lineage proposals.", TerminalLineKind.SUCCESS, "GROVE")
+                    } else {
+                        snap.groveApprovals.forEach { item ->
+                            appendLine(
+                                text = "[${item.kind.badge}] ${item.authorOrParents}: ${item.title} — ${item.summary.take(100)}",
+                                kind = TerminalLineKind.WARNING,
+                                badge = "ASK",
+                                action = TerminalRowAction.RunCommand("grove souls")
+                            )
+                        }
+                    }
+                }.onFailure {
+                    appendLine("grove asks error: ${it.localizedMessage}", TerminalLineKind.ERROR, "GROVE")
+                }
+            }
+            return
+        }
+        val path = when (sub) {
+            "status" -> "/api/garden/worker/status"
+            "world" -> "/api/commons/world"
+            else -> "/api/garden/board"
+        }
         viewModelScope.launch {
             aiStackClient.fetchRawEndpoint(sc, useLodestone = false, path = path)
                 .onSuccess { appendLine(it.take(900), TerminalLineKind.OUTPUT, "GROVE") }

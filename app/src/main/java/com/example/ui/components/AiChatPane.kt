@@ -139,6 +139,7 @@ fun AiChatPane(
     onSyncWatchNow: () -> Unit = {},
     onSendWatchPing: () -> Unit = {},
     onOpenCockpit: () -> Unit = {},
+    onOpenGroveAgents: () -> Unit = {},
     onRespondApproval: (String, Boolean) -> Unit = { _, _ -> }
 ) {
     val palette = LocalTerminalPalette.current
@@ -698,6 +699,20 @@ fun AiChatPane(
                                 }
                             )
                         }
+                        item(key = "stk_grove_souls") {
+                            val soulCount = stackSnapshot.groveResidents.size
+                            val askCount = stackSnapshot.groveApprovals.size
+                            val pillLabel = buildString {
+                                append(if (soulCount > 0) "Souls ($soulCount)" else "Grove Souls")
+                                if (askCount > 0) append(" !$askCount")
+                            }
+                            CompactSuitePill(
+                                label = pillLabel,
+                                selected = soulCount > 0 || askCount > 0,
+                                accentWarning = askCount > 0,
+                                onClick = onOpenGroveAgents
+                            )
+                        }
                         item(key = "stk_watch_toggle") {
                             CompactSuitePill(
                                 label = if (showWatchHudInChat) "Watch HUD: ON" else "Watch HUD",
@@ -733,7 +748,8 @@ fun AiChatPane(
                                 snapshot = stackSnapshot,
                                 watchSyncStatus = watchSyncStatus,
                                 onSyncWatchNow = onSyncWatchNow,
-                                onSendTestAlert = onSendWatchPing
+                                onSendTestAlert = onSendWatchPing,
+                                onOpenGroveAgents = onOpenGroveAgents
                             )
                         }
                     }

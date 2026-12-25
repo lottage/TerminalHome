@@ -93,6 +93,7 @@ import com.example.ui.components.AiChatPane
 import com.example.ui.components.AppDrawerPane
 import com.example.ui.components.ContextualSettingsSheet
 import com.example.ui.components.FileExplorerPane
+import com.example.ui.components.GroveAgentsSheet
 import com.example.ui.components.HuggingFacePortalSheet
 import com.example.ui.components.SettingsContext
 import com.example.ui.components.SharedRagSheet
@@ -193,6 +194,7 @@ fun TermHomeApp(
     var showContextSettings by remember { mutableStateOf(false) }
     var showSharedRagSheet by remember { mutableStateOf(false) }
     var showHuggingFacePortal by remember { mutableStateOf(false) }
+    var showGroveAgentsSheet by remember { mutableStateOf(false) }
     var webChromeVisible by remember { mutableStateOf(true) }
 
     // Swipe-up App Drawer state + sub-tab (0 = APPS, 1 = FILES)
@@ -355,6 +357,9 @@ fun TermHomeApp(
                 LauncherEvent.OpenHuggingFacePortal -> {
                     viewModel.refreshDownloadedGgufModels()
                     showHuggingFacePortal = true
+                }
+                LauncherEvent.OpenGroveAgentsSheet -> {
+                    showGroveAgentsSheet = true
                 }
                 is LauncherEvent.SwitchPage -> {
                     isAppDrawerOpen = false
@@ -618,6 +623,10 @@ fun TermHomeApp(
                                         onSyncWatchNow = viewModel::syncWatchFaceNow,
                                         onSendWatchPing = sendWatchPingWithPermission,
                                         onOpenCockpit = viewModel::openStoneSageCockpit,
+                                        onOpenGroveAgents = {
+                                            viewModel.probeAiStack(syncWatch = false)
+                                            showGroveAgentsSheet = true
+                                        },
                                         onRespondApproval = viewModel::respondToApproval
                                     )
                                 } else {
@@ -994,6 +1003,25 @@ fun TermHomeApp(
                 onDeleteDownloadedModel = viewModel::deleteDownloadedGgufModel,
                 onSaveHfToken = viewModel::saveHuggingFaceToken,
                 onDismiss = { showHuggingFacePortal = false }
+            )
+        }
+
+        if (showGroveAgentsSheet) {
+            GroveAgentsSheet(
+                snapshot = stackSnapshot,
+                onRefresh = { viewModel.probeAiStack(syncWatch = true) },
+                onDecideApproval = viewModel::decideGroveApproval,
+                onResidentAction = viewModel::runGroveResidentAction,
+                onOpenGrove3dWeb = {
+                    showGroveAgentsSheet = false
+                    val base = aiConfig.stackConfig.stoneSageBaseUrl()
+                    if (base.isNotBlank()) {
+                        viewModel.openUrl("$base/commons3d/")
+                    } else {
+                        viewModel.openStoneSageCockpit()
+                    }
+                },
+                onDismiss = { showGroveAgentsSheet = false }
             )
         }
     }
